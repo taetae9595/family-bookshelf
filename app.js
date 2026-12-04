@@ -469,10 +469,11 @@
   /* ============================================================
      7. 책장 그리기
      ============================================================ */
+  /* 한 줄에 4권 고정 — 폰 390px 폭에서도 4권이 겹치지 않게 크기를 맞춤 */
   function perRow(width) {
-    var w = width || 358;
-    var n = Math.floor((w + 11) / 112);
-    return Math.max(2, Math.min(5, n));
+    var w = width || 390;
+    if (w < 250) return 3;   // 아주 좁은 화면에서만 3권
+    return 4;
   }
 
   function render() {
@@ -514,6 +515,16 @@
     $('countText').textContent = isWish
       ? (state.wish.length ? '담은 책 ' + state.wish.length + '권' : '')
       : (state.books.length ? '책 ' + state.books.length + '권' : '');
+
+    /* 전체 선택 / 선택 해제 버튼 — 위시리스트에 책이 있을 때만 보입니다 */
+    var selAllBtn = $('wishSelAll');
+    if (selAllBtn) {
+      selAllBtn.hidden = !isWish || !state.wish.length;
+      var allOn = isWish && allWishSelected();
+      selAllBtn.textContent = allOn ? '선택 해제' : '전체 선택';
+      selAllBtn.classList.toggle('is-on', allOn);
+      selAllBtn.setAttribute('aria-pressed', allOn ? 'true' : 'false');
+    }
 
     if (isWish) {
       var sel = Object.keys(state.wishSel).filter(function (k) { return state.wishSel[k]; });
@@ -712,21 +723,8 @@
       toggleWishSel(item.id);
     });
 
-    var read = document.createElement('button');
-    read.type = 'button';
-    read.className = 'wish-read';
-    read.textContent = '읽음';
-    read.title = '읽음 · 책장으로 옮기기';
-    read.setAttribute('aria-label', (item.title || '') + ' 읽음, 책장으로 옮기기');
-    read.addEventListener('click', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      markRead(item.id);
-    });
-
     box.appendChild(coverBtn);
     box.appendChild(sel);
-    box.appendChild(read);
     return box;
   }
 
@@ -740,6 +738,29 @@
   function toggleWishSel(id) {
     state.wishSel[id] = !state.wishSel[id];
     render();
+  }
+
+  /* 지금 보이는 위시리스트 책이 모두 선택돼 있는지 */
+  function allWishSelected() {
+    var list = sortWishVisible();
+    if (!list.length) return false;
+    for (var i = 0; i < list.length; i++) {
+      if (!state.wishSel[list[i].id]) return false;
+    }
+    return true;
+  }
+
+  /* 전체 선택 ↔ 선택 해제 (검색 중이면 지금 보이는 책만) */
+  function toggleWishSelAll() {
+    var list = sortWishVisible();
+    if (!list.length) return;
+    var on = allWishSelected();
+    for (var i = 0; i < list.length; i++) {
+      if (on) delete state.wishSel[list[i].id];
+      else state.wishSel[list[i].id] = true;
+    }
+    render();
+    toast(on ? '선택을 모두 풀었어요' : list.length + '권을 모두 선택했어요');
   }
 
   function addWishItem(data, quiet) {
@@ -2536,7 +2557,7 @@
 
   function setStatus(kind) {
     var dot = $('statusDot'), txt = $('statusText');
-    if (kind === 'online') { dot.className = 'dot on'; txt.textContent = '가족과 함께 쓰는 중 · 서버 연결됨'; }
+    if (kind === 'online') { dot.className = 'dot on'; txt.textContent = '서버 연결됨'; }
     else if (kind === 'offline') { dot.className = 'dot off'; txt.textContent = '오프라인 · 이 기기에 저장 중'; }
     else if (kind === 'locked') { dot.className = 'dot'; txt.textContent = '잠겨 있어요'; }
     else if (kind === 'local') { dot.className = 'dot'; txt.textContent = '이 기기에만 저장 중'; }
@@ -2903,6 +2924,9 @@
       });
       wchips[w].classList.toggle('is-on', wchips[w].getAttribute('data-wsort') === state.wishSort);
     }
+
+    // 위시리스트 전체 선택 / 선택 해제
+    if ($('wishSelAll')) $('wishSelAll').addEventListener('click', toggleWishSelAll);
 
     // 도서관 버튼
     var libBtns = document.querySelectorAll('.lib-btn');
