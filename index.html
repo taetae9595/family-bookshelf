@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>우리 가족 책장</title>
+<title>독서기록</title>
 <meta name="description" content="가족이 함께 보는 전면 책장. 읽은 책을 꽂고 별점과 한줄 감상을 남깁니다." />
 <meta name="theme-color" content="#FBF6EE" />
 <link rel="manifest" href="manifest.json" />
@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-title" content="가족책장" />
+<meta name="apple-mobile-web-app-title" content="독서기록" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <style>
   :root {
@@ -1275,7 +1275,7 @@
 <div class="gate" id="gate">
   <div class="gate-card">
     <img class="gate-icon" src="icon.svg" alt="" width="76" height="76" />
-    <h1>우리 가족 책장</h1>
+    <h1>독서기록</h1>
     <p class="gate-sub">우리 가족만 보는 책장이에요.<br />가족 비밀번호를 입력해 주세요.</p>
     <form class="gate-form" id="gateForm" novalidate>
       <input class="gate-input" id="gateInput" type="password" inputmode="numeric"
@@ -1292,7 +1292,7 @@
   <header class="appbar">
     <div class="brand">
       <img class="brand-mark" src="icon.svg" alt="" width="26" height="26" />
-      <span class="brand-name">우리 가족 책장</span>
+      <span class="brand-name">독서기록</span>
     </div>
     <div class="appbar-actions">
       <button class="iconbtn" id="lockBtn" type="button" title="책장 잠그기" aria-label="책장 잠그기">🔒</button>
@@ -1529,7 +1529,7 @@
 <script>
   /* 이미 폰에 깔려 있는 옛 서비스워커/캐시가 새 코드를 가로막지 않도록
      화면이 뜨기 전에 옛 캐시를 지우고, 새 서비스워커를 강제로 확인합니다. */
-  window.__FB_VERSION = 'v15';
+  window.__FB_VERSION = 'v16';
   /* ※ app.js 를 고칠 때는 아래 src 의 ?v= 숫자도 같이 올려 주세요.
         폰에 남아 있는 옛 파일이 대신 쓰이는 것을 막아 줍니다. */
   (function () {
@@ -1537,7 +1537,7 @@
       if (window.caches && caches.keys) {
         caches.keys().then(function (keys) {
           keys.forEach(function (k) {
-            if (k.indexOf('family-bookshelf-v15') !== 0) caches.delete(k);
+            if (k.indexOf('family-bookshelf-v16') !== 0) caches.delete(k);
           });
         }).catch(function () {});
       }
@@ -1551,6 +1551,6 @@
     } catch (e) {}
   })();
 </script>
-<script src="app.js?v=15" defer></script>
+<script src="app.js?v=16" defer></script>
 </body>
 </html>

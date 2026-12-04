@@ -1,6 +1,6 @@
 {
-  "name": "우리 가족 책장",
-  "short_name": "가족책장",
+  "name": "독서기록",
+  "short_name": "독서기록",
   "description": "가족이 함께 보는 전면 책장. 읽은 책을 꽂고 별점과 한줄 감상을 남깁니다.",
   "lang": "ko",
   "dir": "ltr",
