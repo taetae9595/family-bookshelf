@@ -969,8 +969,31 @@
       ? state.wish.filter(function (w) { return sel.indexOf(w.id) >= 0; })
       : state.wish.slice();
     return source.map(function (w) {
-      return { key: w.id, title: w.title, author: w.author || '' };
+      return { key: w.id, title: w.title, author: w.author || '', cover: coverForWish(w) };
     });
+  }
+
+  /* 도서관 조회 결과에 붙일 작은 표지 — 위시리스트에 저장된 표지를 쓰고,
+     없으면 책장에 같은 책이 있을 때 그 표지를 빌려 옵니다. */
+  function coverForWish(w) {
+    var c = String((w && w.cover) || '').trim();
+    if (c) return c;
+    var key = normKey(w && w.title);
+    if (!key) return '';
+    for (var i = 0; i < state.books.length; i++) {
+      var b = state.books[i];
+      if (b.cover && normKey(b.title) === key) return String(b.cover).trim();
+    }
+    return '';
+  }
+
+  /* 결과 카드 왼쪽에 붙는 책 표지 썸네일 (표지가 없으면 제목이 든 미니 표지) */
+  function libCoverNode(it) {
+    var box = el('span', 'lib-cover');
+    var book = { title: it.title || '', author: it.author || '', cover: it.cover || '' };
+    if (!book.cover) book.cover = coverForWish(it);
+    paintCover(box, book);
+    return box;
   }
 
   function startLibraryLookup(libKey) {
@@ -1132,6 +1155,7 @@
       if (!copies || st.failed[it.key]) {
         var wcard = el('div', 'lib-book');
         var whead = el('div', 'lib-book-head');
+        whead.appendChild(libCoverNode(it));
         whead.appendChild(el('div', 'lib-book-title', it.title));
         whead.appendChild(el('span', 'pill wait', copies ? '확인 실패' : '확인 중'));
         wcard.appendChild(whead);
@@ -1147,6 +1171,7 @@
 
       var card = el('div', 'lib-book');
       var head = el('div', 'lib-book-head');
+      head.appendChild(libCoverNode(it));
       head.appendChild(el('div', 'lib-book-title', it.title));
       head.appendChild(el('span', 'pill ok', av.length > 1 ? '대출가능 ' + av.length : '대출가능'));
       card.appendChild(head);
@@ -1178,6 +1203,7 @@
       others.forEach(function (o) {
         var card = el('div', 'lib-book muted');
         var head = el('div', 'lib-book-head');
+        head.appendChild(libCoverNode(o.it));
         head.appendChild(el('div', 'lib-book-title', o.it.title));
         head.appendChild(el('span', 'pill no', o.copies.length
           ? shortLibStatus(o.copies[0].status)
