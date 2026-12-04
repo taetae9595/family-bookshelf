@@ -983,10 +983,24 @@
     $('libSheetTitle').textContent = st.name + ' 대출 조회';
 
     if (st.phase === 'setup' || st.phase === 'error') {
+      if (st.error && window.console) console.warn('[library]', st.error);
       body.appendChild(el('p', 'cap-status warn', st.phase === 'setup'
         ? '도서관 자동 조회를 준비하고 있어요. 잠시 뒤 다시 시도해 주세요.'
         : '도서관에 물어보지 못했어요. 잠시 뒤 다시 시도해 주세요.'));
-      if (st.error) body.appendChild(el('p', 'lib-note', st.error));
+
+      var retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'mini-btn solid';
+      retry.style.marginTop = '10px';
+      retry.style.height = '38px';
+      retry.style.padding = '0 16px';
+      retry.style.borderRadius = '12px';
+      retry.textContent = '다시 찾아보기';
+      retry.addEventListener('click', function () {
+        var lib = st.lib;
+        startLibraryLookup(lib);
+      });
+      body.appendChild(retry);
       body.appendChild(libSiteLink(st));
       return;
     }
