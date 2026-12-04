@@ -1226,54 +1226,232 @@
     s.className = 'cap-status' + (warn ? ' warn' : '');
   }
 
-  function titlesFromText(text) {
-    var lines = String(text || '').split(/\r?\n/);
-    var out = [], seen = {};
-    for (var i = 0; i < lines.length; i++) {
-      var l = lines[i].replace(/\s+/g, ' ').trim();
-      l = joinSqueezed(l);
-      l = l.replace(/^\d{1,2}\s*[.):]?\s+/, '');
-      l = l.replace(/^[\[\(【<|·•\-–—:;,.]+/, '').replace(/[\]\)】>|]+$/, '').trim();
-      // 앞뒤에 붙은 깨진 기호·따옴표 정리
-      l = l.replace(/^[^0-9A-Za-z가-힣]+/, '').replace(/[^0-9A-Za-z가-힣!?]+$/, '').trim();
-      // 끝에 붙은 돋보기 아이콘 오인식(' Q' 등) 정리
-      l = l.replace(/\s+[Qq]$/, '').trim();
-      if (l.length < 2 || l.length > 50) continue;
-      if (!/[가-힣A-Za-z]/.test(l)) continue;
-      // 쇼핑몰·UI·메타 문구 제외
-      if (/^(저자|출판|지음|옮김|옮긴이|페이지|가격|정가|ISBN|목차|차례|소득공제|무료배송|장바구니|구매하기|바로구매|찜하기|선물하기)/i.test(l)) continue;
-      if (/(읽고\s*싶은|위시리스트|내\s*책장|장바구니|구매하기|소득공제|무료배송|포인트|적립|할인|리뷰|목록)/.test(l)) continue;
-      if (/[0-9,]+\s*원/.test(l) || /^\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(l)) continue;
-      // 기호·점·숫자 비율이 높거나, 깨진 짧은 낱말 투성이면 제외
-      var cleanChars = (l.match(/[가-힣A-Za-z0-9]/g) || []).length;
-      var nonSpace = l.replace(/\s+/g, '').length;
-      if (!nonSpace || cleanChars / nonSpace < 0.72) continue;
-      if (/\.{3,}|_{2,}|-{2,}/.test(l)) continue;
-      var korCount = (l.match(/[가-힣]/g) || []).length;
-      var toks = l.split(/\s+/);
-      var oneCharToks = toks.filter(function (t) { return t.length === 1; }).length;
-      if (toks.length >= 3 && oneCharToks / toks.length >= 0.6) continue;
-      if (korCount < 2 && l.length < 4) continue;
-      var key = l.replace(/[^0-9a-z가-힣]/g, '').toLowerCase();
-      if (!key || seen[key]) continue;
-      seen[key] = 1;
-      out.push({ text: l, score: korCount * 2 - (toks.length - 1) });
-      if (out.length >= 16) break;
-    }
-    out.sort(function (a, b) { return b.score - a.score; });
-    return out.slice(0, 8).map(function (x) { return x.text; });
+  /* 줄 하나를 제목 후보로 다듬습니다 (앞 번호·기호·돋보기 아이콘 제거) */
+  function cleanOcrLine(text) {
+    var l = String(text || '').replace(/\s+/g, ' ').trim();
+    l = joinSqueezed(l);
+    l = l.replace(/^\d{1,2}\s*[.):]?\s+/, '');
+    l = l.replace(/^[\[\(【<|·•\-–—:;,.]+/, '').replace(/[\]\)】>|]+$/, '').trim();
+    // 앞뒤에 붙은 깨진 기호·따옴표 정리
+    l = l.replace(/^[^0-9A-Za-z가-힣]+/, '').replace(/[^0-9A-Za-z가-힣!?]+$/, '').trim();
+    // 끝에 붙은 돋보기 아이콘 오인식(' Q'·' 요' 등) 정리
+    l = l.replace(/\s+[Qq]$/, '').trim();
+    l = l.replace(/([가-힣])\s*[Qq]$/, '$1').trim();
+    l = l.replace(/([가-힣])\s+[요오으ㅇ]$/, '$1').trim();
+    return l.replace(/\s+/g, ' ').trim();
   }
 
+  /* 작성자·옮긴이 표시가 있는 줄 — 서점 상세 화면에서 책 제목 바로 아래에 옵니다 */
+  var OCR_AUTHOR_RE = /\((지은이|옮긴이|저자|글|그림|역|엮은이|감수|지음|옮김|편저|공저)\)|지은이|옮긴이/;
+  /* 책 정보(저자·출판·가격) 메타 줄 */
+  var OCR_META_RE = /(지음|옮김|엮은이|감수|ISBN|정가|판매가|출간|출판사|페이지|절판|품절|쪽\s*\|)/;
+  /* 서점·쇼핑몰 화면 문구 */
+  var OCR_UI_RE = /(장바구니|구매하기|바로구매|찜하기|선물하기|무료배송|소득공제|국내도서|위시리스트|내\s*책장|읽고\s*싶은|목차|차례|적립|쿠폰|리뷰|한줄평|판매\s*순위|베스트|신간|이벤트|회원가입|로그인|카테고리|전체보기|더보기|미리보기|eBook|오디오북|중고\s*매장|반품|교환|배송|주문|결제|마일리지|포인트|검색)/i;
+
+  /* 제목으로 쓸 만한 줄인지 (저자·출판 메타, 서점 UI, 깨진 조각 걸러내기) */
+  function passesTitleLine(l) {
+    if (!l) return false;
+    if (l.length < 2 || l.length > 50) return false;
+    if (!/[가-힣A-Za-z]/.test(l)) return false;
+    if (/[<>]/.test(l)) return false;                       // 검색어·브레드크럼
+    var flat = l.replace(/\s+/g, '');                        // OCR이 글자를 띄어 읽은 경우 대비
+    if (OCR_UI_RE.test(l) || OCR_UI_RE.test(flat)) return false;
+    if (OCR_AUTHOR_RE.test(l) || OCR_AUTHOR_RE.test(flat)) return false;
+    if (OCR_META_RE.test(l) || OCR_META_RE.test(flat)) return false;
+    if (/[0-9,]+\s*원/.test(l)) return false;               // 가격
+    if (/\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(l)) return false;
+    if (/^\d{4}[-./]/.test(l) || /\d{4}년\s*\d{1,2}월/.test(l)) return false;
+    // 숫자가 섞인 깨진 조각(표지 그림자·테두리 오인식)은 제외. '82년생 김지영'처럼 짧은 제목은 통과
+    var digits = (l.match(/[0-9]/g) || []).length;
+    var compact = l.replace(/\s+/g, '').length;
+    if (digits >= 3 && compact >= 8 && digits / compact > 0.2) return false;
+    // 기호·점·숫자 비율이 높거나, 깨진 짧은 낱말 투성이면 제외
+    var cleanChars = (l.match(/[가-힣A-Za-z0-9]/g) || []).length;
+    var nonSpace = l.replace(/\s+/g, '').length;
+    if (!nonSpace || cleanChars / nonSpace < 0.72) return false;
+    if (/\.{3,}|_{2,}|-{2,}|\s[-–—]\s/.test(l)) return false;
+    var korCount = (l.match(/[가-힣]/g) || []).length;
+    var toks = l.split(/\s+/);
+    var oneCharToks = toks.filter(function (t) { return t.length === 1; }).length;
+    if (toks.length >= 3 && oneCharToks / toks.length >= 0.6) return false;
+    if (korCount < 2 && l.length < 4) return false;
+    return true;
+  }
+
+  /* Tesseract 결과에서 줄 단위(text·confidence·bbox)만 꺼냅니다. 줄 정보가 없으면 전체 텍스트로 폴백 */
+  function ocrLineList(res) {
+    var data = (res && res.data) || {};
+    var out = [];
+    var lines = data.lines;
+    if (lines && lines.length) {
+      for (var i = 0; i < lines.length; i++) {
+        var ln = lines[i];
+        if (!ln || !ln.text) continue;
+        out.push({
+          text: String(ln.text),
+          conf: typeof ln.confidence === 'number' ? ln.confidence : -1,
+          bbox: ln.bbox || null
+        });
+      }
+      if (out.length) return out;
+    }
+    var raw = String(data.text || '').split(/\r?\n/);
+    for (var j = 0; j < raw.length; j++) out.push({ text: raw[j], conf: -1, bbox: null });
+    return out;
+  }
+
+  function lineHeightOf(line) {
+    var b = line && line.bbox;
+    if (!b || typeof b.y0 !== 'number' || typeof b.y1 !== 'number') return 0;
+    return Math.abs(b.y1 - b.y0);
+  }
+
+  /* 다음 줄이 바로 아래에 붙어 있는지 (줄 간격 확인) */
+  function nextLineIsAdjacent(cur, nxt, height) {
+    if (!nxt) return false;
+    var cb = cur && cur.bbox, nb = nxt.bbox;
+    if (!cb || !nb || typeof cb.y1 !== 'number' || typeof nb.y0 !== 'number') return true;
+    var gap = nb.y0 - cb.y1;
+    var limit = Math.max(24, lineHeightOf(cur) * 2.5);
+    if (height > 0) limit = Math.max(limit, height * 0.06);
+    return gap <= limit;
+  }
+
+  /* 출판사 + 날짜가 함께 있는 줄 (저자 줄이 날짜만 다음 줄로 넘어간 경우 포함) */
+  function isPublisherDateLine(t) {
+    var s = String(t || '');
+    if (!s) return false;
+    return /\d{4}\s*[-./년]\s*\d{1,2}/.test(s) && /[가-힣]/.test(s);
+  }
+
+  /* 줄 후보 순위: 화면 영역·신뢰도로 거른 뒤, 서점 상세 화면의 제목 자리에 가산점을 줍니다.
+     relaxed=true 이면 영역·신뢰도 필터 없이 다시 훑습니다(후보가 하나도 없을 때). */
+  function rankOcrLines(rawLines, width, height, relaxed) {
+    var lines = rawLines || [];
+    var tall = width > 0 && height > 0 && height > width * 1.35;
+
+    // 세로로 긴 '휴대폰 화면 캡처'인지 확인 — 서점 앱·브라우저 문구가 보이거나,
+    // 화면비가 아주 길면(2:1 이상 스크린샷) 상·하단 띠를 자릅니다.
+    var looksCapture = height > width * 1.85;
+    if (tall && !looksCapture) {
+      for (var c = 0; c < lines.length; c++) {
+        var probe = String(lines[c].text || '').replace(/\s+/g, '');
+        if (/(장바구니|구매하기|바로구매|소득공제|찜하기|위시리스트|지은이|옮긴이|github\.io|https?:\/\/|알라딘|교보|예스24)/i.test(probe)) {
+          looksCapture = true;
+          break;
+        }
+      }
+    }
+    var bandTop = (tall && looksCapture) ? height * 0.095 : -1;   // 상태바·검색창·브라우저 바
+    var bandBottom = (tall && looksCapture) ? height * 0.88 : -1; // 장바구니·구매·네비게이션 바
+
+    var maxConf = -1;
+    var m;
+    for (m = 0; m < lines.length; m++) {
+      var cf = lines[m].conf;
+      if (typeof cf === 'number' && cf > maxConf) maxConf = cf;
+    }
+
+    // 글자 크기(줄 높이) 중앙값 — 제목은 보통 본문보다 큽니다
+    var heights = [];
+    for (m = 0; m < lines.length; m++) {
+      var hh = lineHeightOf(lines[m]);
+      if (hh > 0) heights.push(hh);
+    }
+    heights.sort(function (a, b) { return a - b; });
+    var medH = heights.length ? heights[Math.floor(heights.length / 2)] : 0;
+
+    var cands = [];
+    for (var i = 0; i < lines.length; i++) {
+      var L = lines[i];
+      var b = L.bbox;
+      var y0 = (b && typeof b.y0 === 'number') ? b.y0 : -1;
+
+      if (!relaxed && bandTop >= 0 && y0 >= 0) {
+        if (y0 < bandTop) continue;
+        if (y0 > bandBottom) continue;
+      }
+      // 표지 일러스트·배경 잡음으로 나온 저신뢰도 줄은, 고신뢰도 줄이 있을 때만 버립니다.
+      if (!relaxed && maxConf >= 55 && typeof L.conf === 'number' && L.conf >= 0 && L.conf < 45) continue;
+
+      var text = cleanOcrLine(L.text);
+      if (!passesTitleLine(text)) continue;
+
+      var prevRaw = i > 0 ? (lines[i - 1].text || '') : '';
+      var prev2Raw = i > 1 ? (lines[i - 2].text || '') : '';
+      var nextRaw = i + 1 < lines.length ? (lines[i + 1].text || '') : '';
+      var next2Raw = i + 2 < lines.length ? (lines[i + 2].text || '') : '';
+      var prevFlat = prevRaw.replace(/\s+/g, '');
+      var prev2Flat = prev2Raw.replace(/\s+/g, '');
+      var nextFlat = nextRaw.replace(/\s+/g, '');
+      var next2Flat = next2Raw.replace(/\s+/g, '');
+
+      // 서점 상세 화면의 제목 자리: '소득공제' 바로 아래, 또는 '(지은이)/(옮긴이)' 줄 바로 위
+      var bonus = 0;
+      if (/소득공제/.test(prevFlat) || /소득공제/.test(prev2Flat)) bonus += 100;
+      if (OCR_AUTHOR_RE.test(nextFlat) && nextLineIsAdjacent(L, lines[i + 1], height)) bonus += 120;
+      else if (OCR_AUTHOR_RE.test(next2Flat) && nextLineIsAdjacent(L, lines[i + 2], height)) bonus += 90;
+      else if (isPublisherDateLine(nextFlat) && nextLineIsAdjacent(L, lines[i + 1], height)) bonus += 90;
+
+      cands.push({
+        idx: i,
+        text: text,
+        conf: L.conf,
+        y: y0,
+        h: lineHeightOf(L),
+        bonus: bonus,
+        kor: (text.match(/[가-힣]/g) || []).length,
+        toks: text.split(/\s+/)
+      });
+    }
+
+    // 줄 번호별 가산점 — 바로 위 줄이 '제목 자리'인 짧은 배지(소득공제·예약판매 등)를 가려내기 위해
+    var bonusByIdx = {};
+    for (var q = 0; q < cands.length; q++) bonusByIdx[cands[q].idx] = cands[q].bonus;
+
+    for (var s = 0; s < cands.length; s++) {
+      var it = cands[s];
+      var score = 10 + Math.min(it.kor, 10) * 1.2 + it.bonus;
+      if (it.toks.length > 4) score -= (it.toks.length - 4) * 3;
+      if (/[.!?]$/.test(it.text) && it.toks.length >= 4) score -= 8;   // 표지 홍보 문장
+      if (medH > 0 && it.h >= medH * 1.35) score += 10;
+      if (typeof it.conf === 'number' && it.conf >= 0 && it.conf < 60) score -= 6;
+      // 제목 바로 위의 짧은 배지 줄은 제목 후보에서 뒤로 밀어 둡니다
+      if (bonusByIdx[it.idx + 1] >= 100 && it.text.replace(/\s+/g, '').length <= 4) score -= 60;
+      it.score = score;
+    }
+
+    cands.sort(function (a, b2) { return b2.score - a.score; });
+    var out = [], seen = {};
+    for (var k = 0; k < cands.length; k++) {
+      var key = cands[k].text.replace(/[^0-9a-z가-힣]/g, '').toLowerCase();
+      if (!key || seen[key]) continue;
+      seen[key] = 1;
+      out.push(cands[k]);
+      if (out.length >= 8) break;
+    }
+    return out;
+  }
+
+  /* 여러 줄 텍스트만 있을 때 (줄 위치 정보가 없을 때) 쓰는 예전 경로 */
+  function titlesFromText(text) {
+    var raw = String(text || '').split(/\r?\n/).map(function (t) {
+      return { text: t, conf: -1, bbox: null };
+    });
+    return rankOcrLines(raw, 0, 0, false).map(function (x) { return x.text; });
+  }
+
+  /* OCR에 넘길 캔버스와 그 크기를 함께 돌려줍니다 (줄 위치를 화면 비율로 따지기 위해) */
   function preprocessOcrImage(file) {
     return new Promise(function (resolve) {
       var img = new Image();
       var objUrl = '';
-      try { objUrl = URL.createObjectURL(file); } catch (e) { resolve(file); return; }
+      try { objUrl = URL.createObjectURL(file); } catch (e) { resolve({ canvas: file, width: 0, height: 0 }); return; }
       img.onload = function () {
         try {
           var w = img.naturalWidth || img.width || 0;
           var h = img.naturalHeight || img.height || 0;
-          if (!w || !h) { URL.revokeObjectURL(objUrl); resolve(file); return; }
+          if (!w || !h) { URL.revokeObjectURL(objUrl); resolve({ canvas: file, width: 0, height: 0 }); return; }
           var scale = w < 1200 ? Math.min(2.2, 1600 / w) : (w > 2000 ? 2000 / w : 1);
           var cw = Math.round(w * scale);
           var ch = Math.round(h * scale);
@@ -1286,15 +1464,15 @@
           if ('filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.35)';
           ctx.drawImage(img, 0, 0, cw, ch);
           URL.revokeObjectURL(objUrl);
-          resolve(canvas);
+          resolve({ canvas: canvas, width: cw, height: ch });
         } catch (e) {
           try { URL.revokeObjectURL(objUrl); } catch (e2) {}
-          resolve(file);
+          resolve({ canvas: file, width: 0, height: 0 });
         }
       };
       img.onerror = function () {
         try { URL.revokeObjectURL(objUrl); } catch (e) {}
-        resolve(file);
+        resolve({ canvas: file, width: 0, height: 0 });
       };
       img.src = objUrl;
     });
@@ -1363,24 +1541,26 @@
   }
 
   var CAP_PER_PHOTO = 3;   // 여러 장일 때 사진 한 장에서 남길 후보 줄 수
-  var CAP_DEFAULT_ON = 2;  // 사진 한 장에서 기본으로 골라 둘 줄 수
+  var CAP_DEFAULT_ON = 1;  // 사진 한 장에서 기본으로 골라 둘 줄 수 (가장 유력한 한 줄)
   var CAP_LINES_MAX = 12;  // 합친 목록의 최대 줄 수
 
-  /* 사진마다 상위 후보 줄을 남기고, 중복을 빼고 순서대로 합칩니다 */
-  function mergeCaptureLines(texts, total) {
+  /* 사진마다 상위 후보 줄을 남기고, 중복을 빼고 순서대로 합칩니다.
+     photoLines: 사진별 후보 배열([{text, score}]) */
+  function mergeCaptureLines(photoLines, total) {
     var per = total > 1 ? CAP_PER_PHOTO : 8;
-    var onCount = total > 1 ? CAP_DEFAULT_ON : 3;
     var seen = {};
     var out = [];
-    for (var i = 0; i < texts.length; i++) {
-      var lines = titlesFromText(texts[i] || '');
+    for (var i = 0; i < photoLines.length; i++) {
+      var lines = photoLines[i] || [];
       if (lines.length > per) lines = lines.slice(0, per);
+      var keptFromPhoto = 0;
       for (var j = 0; j < lines.length; j++) {
-        var text = lines[j];
+        var text = lines[j] && lines[j].text ? lines[j].text : '';
         var key = text.replace(/[^0-9a-z가-힣]/g, '').toLowerCase();
         if (!key || seen[key]) continue;
         seen[key] = 1;
-        out.push({ text: text, on: j < onCount, photo: i + 1 });
+        out.push({ text: text, on: keptFromPhoto < CAP_DEFAULT_ON, photo: i + 1 });
+        keptFromPhoto += 1;
         if (out.length >= CAP_LINES_MAX) return out;
       }
     }
@@ -1458,14 +1638,17 @@
           activeIndex = idx;
           capProgress(0);
           return preprocessOcrImage(file).then(function (src) {
-            return worker.recognize(src).then(function (res) {
-              return (res && res.data && res.data.text) || '';
+            return worker.recognize(src.canvas).then(function (res) {
+              var raw = ocrLineList(res);
+              var ranked = rankOcrLines(raw, src.width, src.height, false);
+              if (!ranked.length) ranked = rankOcrLines(raw, src.width, src.height, true);
+              return ranked;
             });
-          }).then(function (text) {
-            texts[idx] = text;
+          }).then(function (ranked) {
+            texts[idx] = ranked || [];
             capProgress(100);
           }).catch(function () {
-            texts[idx] = '';
+            texts[idx] = [];
             failed += 1;
           });
         });
