@@ -1168,10 +1168,35 @@
     return ocrLoader;
   }
 
+  var capRun = 0;
+
+  function revokeCapUrls() {
+    var cap = state.cap;
+    if (!cap || !cap.urls) return;
+    for (var i = 0; i < cap.urls.length; i++) {
+      if (!cap.urls[i]) continue;
+      try { URL.revokeObjectURL(cap.urls[i]); } catch (e) {}
+    }
+    cap.urls = [];
+    cap.url = '';
+  }
+
+  function clearCapPreview() {
+    var single = $('capPreview');
+    if (single) { single.hidden = true; single.removeAttribute('src'); }
+    var thumbs = $('capThumbs');
+    if (thumbs) { thumbs.hidden = true; thumbs.innerHTML = ''; }
+  }
+
+  function resetCapture() {
+    capRun += 1;
+    revokeCapUrls();
+    state.cap = { lines: [], picks: [], busy: false, url: '', urls: [], total: 0 };
+    clearCapPreview();
+  }
+
   function openCapture() {
-    state.cap = { lines: [], picks: [], busy: false, url: '' };
-    $('capPreview').hidden = true;
-    $('capPreview').removeAttribute('src');
+    resetCapture();
     $('capStatus').hidden = true;
     $('capStatus').className = 'cap-status';
     $('capBarBox').hidden = true;
@@ -1182,6 +1207,7 @@
     $('capPicks').innerHTML = '';
     $('capManual').hidden = false;
     $('capSearchBtn').disabled = false;
+    $('capSearchBtn').textContent = '표지 찾기';
     $('manTitle').value = '';
     $('manAuthor').value = '';
     $('capFile').value = '';
@@ -1300,57 +1326,173 @@
     return { title: String(line).trim(), author: '' };
   }
 
-  function handleCaptureFile(file) {
-    if (!file) return;
-    if (state.cap && state.cap.busy) return;
-    if (state.cap.url) { try { URL.revokeObjectURL(state.cap.url); } catch (e) {} }
+  /* 여러 장을 올리면 미리보기 썸네일을 나란히 보여 줍니다 */
+  function setCapturePreviews(list) {
+    clearCapPreview();
+    revokeCapUrls();
 
-    var url = '';
-    try { url = URL.createObjectURL(file); } catch (e) { url = ''; }
-    if (state.cap) state.cap.url = url;
-    if (url) { $('capPreview').src = url; $('capPreview').hidden = false; }
+    var urls = [];
+    for (var i = 0; i < list.length; i++) {
+      var url = '';
+      try { url = URL.createObjectURL(list[i]); } catch (e) { url = ''; }
+      urls.push(url);
+    }
+    if (state.cap) { state.cap.urls = urls; state.cap.url = urls[0] || ''; }
+    if (!urls.length) return;
 
+    var single = $('capPreview');
+    if (list.length === 1) {
+      if (single && urls[0]) { single.src = urls[0]; single.hidden = false; }
+      return;
+    }
+
+    var thumbs = $('capThumbs');
+    if (!thumbs) return;
+    for (var j = 0; j < urls.length; j++) {
+      var cell = el('div', 'cap-thumb');
+      if (urls[j]) {
+        var img = document.createElement('img');
+        img.src = urls[j];
+        img.alt = '올린 캡처 ' + (j + 1) + '장';
+        cell.appendChild(img);
+      }
+      cell.appendChild(el('span', 'cap-thumb-no', String(j + 1)));
+      thumbs.appendChild(cell);
+    }
+    thumbs.hidden = false;
+  }
+
+  var CAP_PER_PHOTO = 3;   // 여러 장일 때 사진 한 장에서 남길 후보 줄 수
+  var CAP_DEFAULT_ON = 2;  // 사진 한 장에서 기본으로 골라 둘 줄 수
+  var CAP_LINES_MAX = 12;  // 합친 목록의 최대 줄 수
+
+  /* 사진마다 상위 후보 줄을 남기고, 중복을 빼고 순서대로 합칩니다 */
+  function mergeCaptureLines(texts, total) {
+    var per = total > 1 ? CAP_PER_PHOTO : 8;
+    var onCount = total > 1 ? CAP_DEFAULT_ON : 3;
+    var seen = {};
+    var out = [];
+    for (var i = 0; i < texts.length; i++) {
+      var lines = titlesFromText(texts[i] || '');
+      if (lines.length > per) lines = lines.slice(0, per);
+      for (var j = 0; j < lines.length; j++) {
+        var text = lines[j];
+        var key = text.replace(/[^0-9a-z가-힣]/g, '').toLowerCase();
+        if (!key || seen[key]) continue;
+        seen[key] = 1;
+        out.push({ text: text, on: j < onCount, photo: i + 1 });
+        if (out.length >= CAP_LINES_MAX) return out;
+      }
+    }
+    return out;
+  }
+
+  function handleCaptureFiles(files) {
+    if (!state.cap) state.cap = { lines: [], picks: [], busy: false, url: '', urls: [], total: 0 };
+    if (state.cap.busy) return;
+
+    var list = [];
+    for (var i = 0; i < (files ? files.length : 0); i++) {
+      var f = files[i];
+      if (!f) continue;
+      if (f.type && !/^image\//i.test(f.type)) continue;
+      list.push(f);
+    }
+    if (!list.length) return;
+
+    capRun += 1;
+    var run = capRun;
+    function alive() { return run === capRun && !!state.cap; }
+
+    setCapturePreviews(list);
     state.cap.busy = true;
+    state.cap.total = list.length;
+    state.cap.lines = [];
+    state.cap.picks = [];
     $('capTitles').hidden = true;
+    $('capRows').innerHTML = '';
     $('capPicks').hidden = true;
+    $('capPicks').innerHTML = '';
+    $('capManual').hidden = false;
     $('capBarBox').hidden = false;
-    setBar(6);
-    capStatus('글자를 읽는 중… 처음 한 번은 준비에 조금 걸려요.');
+    $('capSearchBtn').disabled = false;
+    $('capSearchBtn').textContent = '표지 찾기';
+    setBar(2);
+    capStatus(list.length > 1
+      ? list.length + '장을 차례로 읽는 중… 처음 한 번은 준비에 조금 걸려요.'
+      : '글자를 읽는 중… 처음 한 번은 준비에 조금 걸려요.');
 
-    Promise.all([loadTesseract(), preprocessOcrImage(file)]).then(function (pair) {
-      var T = pair[0];
-      var src = pair[1];
+    var activeIndex = 0;
+    function capProgress(pct) {
+      pct = Math.max(0, Math.min(100, pct || 0));
+      var total = list.length;
+      var overall = Math.round(((activeIndex + pct / 100) / total) * 100);
+      setBar(Math.min(99, overall));
+      if (!alive()) return;
+      if (total > 1) {
+        capStatus('글자 읽는 중… (' + (activeIndex + 1) + '/' + total + '장 · ' + Math.round(pct) + '%)');
+      } else if (pct > 0) {
+        capStatus('글자를 읽는 중… ' + Math.round(pct) + '%');
+      }
+    }
+
+    var texts = [];
+    var failed = 0;
+
+    loadTesseract().then(function (T) {
       return T.createWorker('kor', 1, {
         workerPath: OCR_PATHS.workerPath,
         corePath: OCR_PATHS.corePath,
         langPath: OCR_PATHS.langPath,
         logger: function (m) {
           if (!m) return;
-          if (m.status === 'recognizing text') setBar(40 + Math.round((m.progress || 0) * 58));
-          else if (m.progress) setBar(Math.min(38, Math.round(m.progress * 38)));
+          if (m.status === 'recognizing text') capProgress((m.progress || 0) * 100);
+          else if (m.progress) capProgress(Math.min(30, m.progress * 30));
         }
-      }).then(function (worker) {
-        return worker.recognize(src).then(function (res) {
-          try { worker.terminate(); } catch (e) {}
-          return (res && res.data && res.data.text) || '';
-        }, function (err) {
-          try { worker.terminate(); } catch (e) {}
-          throw err;
+      });
+    }).then(function (worker) {
+      var chain = Promise.resolve();
+      list.forEach(function (file, idx) {
+        chain = chain.then(function () {
+          if (!alive()) return;
+          activeIndex = idx;
+          capProgress(0);
+          return preprocessOcrImage(file).then(function (src) {
+            return worker.recognize(src).then(function (res) {
+              return (res && res.data && res.data.text) || '';
+            });
+          }).then(function (text) {
+            texts[idx] = text;
+            capProgress(100);
+          }).catch(function () {
+            texts[idx] = '';
+            failed += 1;
+          });
         });
       });
-    }).then(function (text) {
+      return chain.then(function () {
+        try { worker.terminate(); } catch (e) {}
+      });
+    }).then(function () {
+      if (!alive()) return;
       state.cap.busy = false;
       setBar(100);
-      var lines = titlesFromText(text);
-      state.cap.lines = lines.map(function (l, i) { return { text: l, on: i < 3 }; });
+      var merged = mergeCaptureLines(texts, list.length);
+      state.cap.lines = merged;
       renderCaptureLines();
-      if (!lines.length) {
+      if (!merged.length) {
+        $('capBarBox').hidden = true;
         capStatus('글자를 알아보지 못했어요. 아래에 제목을 입력하고 [표지 찾아 담기]를 눌러 주세요.', true);
         return;
       }
       $('capTitles').hidden = false;
-      capStatus('책 제목으로 보이는 줄을 골랐어요. 다르면 아래에서 직접 입력해 표지를 찾을 수 있어요.');
+      var msg = list.length > 1
+        ? list.length + '장에서 책 제목으로 보이는 줄 ' + merged.length + '개를 골랐어요. 틀린 줄은 빼고 [표지 찾기]를 눌러 주세요.'
+        : '책 제목으로 보이는 줄을 골랐어요. 다르면 아래에서 직접 입력해 표지를 찾을 수 있어요.';
+      if (failed) msg += ' (' + failed + '장은 읽지 못했어요)';
+      capStatus(msg);
     }).catch(function () {
+      if (!alive()) return;
       state.cap.busy = false;
       $('capBarBox').hidden = true;
       capStatus('글자를 읽지 못했어요. 인터넷 연결을 확인하거나, 아래에 제목을 직접 입력해 주세요.', true);
@@ -1393,9 +1535,9 @@
       .filter(function (l) { return l.on && l.text.trim(); })
       .map(function (l) { return l.text.trim(); });
     if (!lines.length) return;
-    if (lines.length > 8) {
-      toast('한 번에 8권까지 표지를 찾아요. 나머지는 다음에 담아 주세요');
-      lines = lines.slice(0, 8);
+    if (lines.length > 12) {
+      toast('한 번에 12권까지 표지를 찾아요. 나머지는 다음에 담아 주세요');
+      lines = lines.slice(0, 12);
     }
 
     $('capSearchBtn').disabled = true;
@@ -1612,6 +1754,13 @@
       state.wishOpenId = null;
       $('wDelete').classList.remove('armed');
       $('wDelete').textContent = '빼기';
+    }
+    if (name === 'capture') {
+      // 읽는 중이던 사진이 있으면 결과를 버리고, 미리보기 blob 주소를 정리합니다.
+      capRun += 1;
+      revokeCapUrls();
+      state.cap = null;
+      clearCapPreview();
     }
     if (name === 'lib') {
       state.lib = null;
@@ -2278,9 +2427,11 @@
 
     // 위시리스트 담기 (캡처 / 직접 입력)
     $('capFile').addEventListener('change', function (e) {
-      var file = e.target.files && e.target.files[0];
+      var picked = [];
+      var fl = e.target.files || [];
+      for (var fi = 0; fi < fl.length; fi++) picked.push(fl[fi]);
       e.target.value = '';
-      handleCaptureFile(file);
+      handleCaptureFiles(picked);
     });
     $('capSearchBtn').addEventListener('click', searchCoversForLines);
     $('manAdd').addEventListener('click', addManualWish);

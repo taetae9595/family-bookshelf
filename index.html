@@ -848,6 +848,39 @@
   }
   .cap-drop strong { display: block; font-size: 14px; margin-bottom: 5px; color: #6B4220; }
   .cap-drop span { font-size: 12px; color: var(--ink-3); }
+  .cap-thumbs {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 10px 2px 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .cap-thumb {
+    position: relative;
+    flex: none;
+    width: 96px;
+    height: 96px;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #F1E7D8;
+    border: 1px solid var(--line);
+  }
+  .cap-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .cap-thumb-no {
+    position: absolute;
+    left: 5px;
+    top: 5px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: rgba(122, 74, 36, .82);
+    color: #FFF6EA;
+    font-size: 11px;
+    line-height: 18px;
+    text-align: center;
+    font-weight: 700;
+  }
   .cap-preview {
     display: block;
     width: 100%;
@@ -1242,10 +1275,11 @@
 
       <label class="cap-drop" id="capDrop">
         <strong>📷 캡처·사진 올리기</strong>
-        <span>이미지를 고르면 글자를 읽어요</span>
-        <input id="capFile" type="file" accept="image/*" hidden />
+        <span>사진을 한 장 또는 여러 장 골라도 글자를 읽어요</span>
+        <input id="capFile" type="file" accept="image/*" multiple hidden />
       </label>
       <img class="cap-preview" id="capPreview" alt="올린 캡처 미리보기" hidden />
+      <div class="cap-thumbs" id="capThumbs" hidden></div>
       <p class="cap-status" id="capStatus" hidden></p>
       <div class="bar" id="capBarBox" hidden><i id="capBar"></i></div>
 
@@ -1346,6 +1380,6 @@
     } catch (e) {}
   })();
 </script>
-<script src="app.js?v=10" defer></script>
+<script src="app.js?v=11" defer></script>
 </body>
 </html>
