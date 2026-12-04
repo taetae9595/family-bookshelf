@@ -1208,18 +1208,70 @@
       l = joinSqueezed(l);
       l = l.replace(/^\d{1,2}\s*[.):]?\s+/, '');
       l = l.replace(/^[\[\(【<|·•\-–—:;,.]+/, '').replace(/[\]\)】>|]+$/, '').trim();
-      if (l.length < 2 || l.length > 60) continue;
+      // 앞뒤에 붙은 깨진 기호·따옴표 정리
+      l = l.replace(/^[^0-9A-Za-z가-힣]+/, '').replace(/[^0-9A-Za-z가-힣!?]+$/, '').trim();
+      // 끝에 붙은 돋보기 아이콘 오인식(' Q' 등) 정리
+      l = l.replace(/\s+[Qq]$/, '').trim();
+      if (l.length < 2 || l.length > 50) continue;
       if (!/[가-힣A-Za-z]/.test(l)) continue;
-      if (/^(저자|출판|지음|옮김|옮긴이|페이지|가격|정가|ISBN|목차|차례)/i.test(l)) continue;
-      // 페이지 제목처럼 보이는 줄
-      if (/(읽고\s*싶은|위시리스트|내\s*책장|장바구니|목록)/.test(l)) continue;
+      // 쇼핑몰·UI·메타 문구 제외
+      if (/^(저자|출판|지음|옮김|옮긴이|페이지|가격|정가|ISBN|목차|차례|소득공제|무료배송|장바구니|구매하기|바로구매|찜하기|선물하기)/i.test(l)) continue;
+      if (/(읽고\s*싶은|위시리스트|내\s*책장|장바구니|구매하기|소득공제|무료배송|포인트|적립|할인|리뷰|목록)/.test(l)) continue;
+      if (/[0-9,]+\s*원/.test(l) || /^\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(l)) continue;
+      // 기호·점·숫자 비율이 높거나, 깨진 짧은 낱말 투성이면 제외
+      var cleanChars = (l.match(/[가-힣A-Za-z0-9]/g) || []).length;
+      var nonSpace = l.replace(/\s+/g, '').length;
+      if (!nonSpace || cleanChars / nonSpace < 0.72) continue;
+      if (/\.{3,}|_{2,}|-{2,}/.test(l)) continue;
+      var korCount = (l.match(/[가-힣]/g) || []).length;
+      var toks = l.split(/\s+/);
+      var oneCharToks = toks.filter(function (t) { return t.length === 1; }).length;
+      if (toks.length >= 3 && oneCharToks / toks.length >= 0.6) continue;
+      if (korCount < 2 && l.length < 4) continue;
       var key = l.replace(/[^0-9a-z가-힣]/g, '').toLowerCase();
       if (!key || seen[key]) continue;
       seen[key] = 1;
-      out.push(l);
-      if (out.length >= 12) break;
+      out.push({ text: l, score: korCount * 2 - (toks.length - 1) });
+      if (out.length >= 16) break;
     }
-    return out;
+    out.sort(function (a, b) { return b.score - a.score; });
+    return out.slice(0, 8).map(function (x) { return x.text; });
+  }
+
+  function preprocessOcrImage(file) {
+    return new Promise(function (resolve) {
+      var img = new Image();
+      var objUrl = '';
+      try { objUrl = URL.createObjectURL(file); } catch (e) { resolve(file); return; }
+      img.onload = function () {
+        try {
+          var w = img.naturalWidth || img.width || 0;
+          var h = img.naturalHeight || img.height || 0;
+          if (!w || !h) { URL.revokeObjectURL(objUrl); resolve(file); return; }
+          var scale = w < 1200 ? Math.min(2.2, 1600 / w) : (w > 2000 ? 2000 / w : 1);
+          var cw = Math.round(w * scale);
+          var ch = Math.round(h * scale);
+          var canvas = document.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          var ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, cw, ch);
+          if ('filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.35)';
+          ctx.drawImage(img, 0, 0, cw, ch);
+          URL.revokeObjectURL(objUrl);
+          resolve(canvas);
+        } catch (e) {
+          try { URL.revokeObjectURL(objUrl); } catch (e2) {}
+          resolve(file);
+        }
+      };
+      img.onerror = function () {
+        try { URL.revokeObjectURL(objUrl); } catch (e) {}
+        resolve(file);
+      };
+      img.src = objUrl;
+    });
   }
 
   /* OCR 이 한글을 한 글자씩 띄어 읽은 것을 붙입니다: '물 고 기 는' → '물고기는' */
@@ -1265,7 +1317,9 @@
     setBar(6);
     capStatus('글자를 읽는 중… 처음 한 번은 준비에 조금 걸려요.');
 
-    loadTesseract().then(function (T) {
+    Promise.all([loadTesseract(), preprocessOcrImage(file)]).then(function (pair) {
+      var T = pair[0];
+      var src = pair[1];
       return T.createWorker('kor', 1, {
         workerPath: OCR_PATHS.workerPath,
         corePath: OCR_PATHS.corePath,
@@ -1276,7 +1330,7 @@
           else if (m.progress) setBar(Math.min(38, Math.round(m.progress * 38)));
         }
       }).then(function (worker) {
-        return worker.recognize(file).then(function (res) {
+        return worker.recognize(src).then(function (res) {
           try { worker.terminate(); } catch (e) {}
           return (res && res.data && res.data.text) || '';
         }, function (err) {
@@ -1288,14 +1342,14 @@
       state.cap.busy = false;
       setBar(100);
       var lines = titlesFromText(text);
-      state.cap.lines = lines.map(function (l) { return { text: l, on: true }; });
+      state.cap.lines = lines.map(function (l, i) { return { text: l, on: i < 3 }; });
       renderCaptureLines();
       if (!lines.length) {
-        capStatus('글자를 알아보지 못했어요. 책 제목만 직접 입력해 주세요.', true);
+        capStatus('글자를 알아보지 못했어요. 아래에 제목을 입력하고 [표지 찾아 담기]를 눌러 주세요.', true);
         return;
       }
       $('capTitles').hidden = false;
-      capStatus('책 제목으로 보이는 줄을 골랐어요. 틀린 줄은 지우거나 고쳐 주세요.');
+      capStatus('책 제목으로 보이는 줄을 골랐어요. 다르면 아래에서 직접 입력해 표지를 찾을 수 있어요.');
     }).catch(function () {
       state.cap.busy = false;
       $('capBarBox').hidden = true;
@@ -1490,6 +1544,16 @@
     if (added && skipped) toast(added + '권 담았어요 (' + skipped + '권은 이미 있어요)');
     else if (added) toast(added + '권 담았어요');
     else if (skipped) toast('이미 다 담겨 있어요');
+  }
+
+  function searchCoversForManual() {
+    var title = $('manTitle').value.trim();
+    var author = $('manAuthor').value.trim();
+    if (!title) { $('manTitle').focus(); return; }
+    var query = author ? (title + ' ' + author) : title;
+    state.cap = state.cap || { busy: false, url: '', lines: [], picks: [] };
+    state.cap.lines = [{ text: query, on: true }];
+    searchCoversForLines();
   }
 
   function addManualWish() {
@@ -2220,8 +2284,9 @@
     });
     $('capSearchBtn').addEventListener('click', searchCoversForLines);
     $('manAdd').addEventListener('click', addManualWish);
+    if ($('manSearchAdd')) $('manSearchAdd').addEventListener('click', searchCoversForManual);
     $('manTitle').addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); addManualWish(); }
+      if (e.key === 'Enter') { e.preventDefault(); searchCoversForManual(); }
     });
 
     // 위시리스트 책 시트
