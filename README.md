@@ -23,6 +23,23 @@
 - **사진 선택** — 책 표지를 찍은 사진을 넣으면 자동으로 줄여서 저장합니다
 - **기본 표지 만들기** — 제목과 저자로 깔끔한 표지를 만들어 줍니다
 
+## 위시리스트 · 주변 도서관 조회
+
+화면 위쪽 **위시리스트** 탭은 '읽고 싶은 책'을 꽂아 두는 책장입니다.
+
+1. **+ 담기** → 읽고 싶은 책 표지나 목록을 **캡처해 올리면** 글자를 읽어(OCR) 제목 줄을 뽑아 줍니다.
+   틀린 줄은 지우거나 고치고, **표지 찾기**로 알라딘 표지 후보 중에서 고르면 됩니다.
+2. 캡처가 없으면 **직접 입력**으로 제목만 넣어도 됩니다. 표지가 없어도 나중에 찾아 채웁니다.
+3. 책을 고르지 않고 **범어도서관 / 수성도서관** 버튼을 누르면 담아 둔 책 전체를,
+   책을 골라 두면(표지 왼쪽 동그라미) **고른 책만** 찾아봅니다.
+4. 결과에는 **지금 대출 가능한 책만** 청구기호와 자료실이 나오고, 빌릴 수 없는 책은 아래에 따로 모입니다.
+5. 책을 눌러 **읽음 · 책장으로**를 누르면 위시리스트에서 빠지고 오늘 날짜로 책장에 꽂힙니다.
+   바로 별점·한줄 감상을 남길 수 있어요.
+
+도서관 조회는 **서버(Supabase)가 대신** 도서관 자료검색을 돌려 줍니다.
+`library.daegu.go.kr` 은 브라우저에서 직접 부르는 것을 막아 두었기(CORS 없음) 때문에,
+알라딘 표지 검색과 같은 방식(pg_net)을 씁니다. **`supabase-wishlist-library.sql` 이 적용되어 있어야** 동작합니다.
+
 ## 폰 홈 화면에 앱처럼 추가하기
 
 - **안드로이드(Chrome)** — 주소창의 `⋮` → `앱 설치` 또는 `홈 화면에 추가`
@@ -34,6 +51,8 @@
 | --- | --- |
 | 화면(HTML·JS·표지 아이콘) | 이 GitHub 저장소 / GitHub Pages |
 | 책 기록(제목·저자·표지·날짜·별점·감상) | Supabase `public.books` |
+| 위시리스트(읽고 싶은 책) | Supabase `public.wishlist` (없으면 그 폰에만 저장) |
+| 도서관 조회 캐시(3시간) | Supabase `private.library_cache` |
 | 가족 비밀번호 | Supabase `private.family_secrets` (bcrypt 해시) |
 
 - `anon`(공개) 키로는 `public.books` 를 직접 읽거나 쓸 수 없습니다.
@@ -43,6 +62,8 @@
   - `public.family_load_books(p_passcode)` — 책 전체 읽기
   - `public.family_save_book(p_passcode, ...)` — 새 책 / 수정
   - `public.family_delete_book(p_passcode, p_id)` — 삭제
+  - `public.family_load_wishlist` · `family_save_wishlist` · `family_delete_wishlist` — 위시리스트
+  - `public.family_library_check_start` · `family_library_check_result` — 도서관 대출 조회
 - 인터넷이 잠깐 끊기면 그 폰(localStorage)에 먼저 저장해 두고, 다시 연결되면 서버로 올립니다.
 - 서버가 "가족 비밀번호가 달라요"라고 하면 자동으로 잠금 화면으로 돌아가 다시 묻습니다.
 
@@ -54,8 +75,10 @@
 1. `family-calendar` 의 `supabase-setup.sql` 이 먼저 적용되어 있어야 합니다. (가족 비밀번호 구조)
 2. 이 폴더의 **`supabase-setup.sql`** 을 Supabase `SQL Editor` 에 붙여넣고 RUN → `books` 테이블과 함수가 생깁니다.
    (달력의 `schedules` 테이블·함수는 건드리지 않습니다)
-3. `index.html` · `app.js` 의 `CONFIG` 에 Project URL 과 publishable 키를 넣습니다.
-4. GitHub 저장소 `Settings > Pages` → `Deploy from a branch` / `main` / `/ (root)`.
+3. **`supabase-wishlist-library.sql`** 를 이어서 RUN → `wishlist` 표와 도서관 조회 함수가 생깁니다.
+   (위시리스트·도서관 기능을 쓰려면 필요합니다)
+4. `index.html` · `app.js` 의 `CONFIG` 에 Project URL 과 publishable 키를 넣습니다.
+5. GitHub 저장소 `Settings > Pages` → `Deploy from a branch` / `main` / `/ (root)`.
 
 ### 가족 비밀번호 바꾸기
 
@@ -78,6 +101,7 @@ select private.set_passcode('새 비밀번호');
 | `icon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` | 아이콘 |
 | `supabase-setup.sql` | `books` 테이블과 RPC 함수 정의 |
 | `supabase-book-search.sql` | 서버 책 검색(알라딘) 함수 정의 |
+| `supabase-wishlist-library.sql` | 위시리스트 표 + 도서관 대출 조회 함수 정의 |
 
 ## 책 검색은 어떻게 표지를 찾나요
 
