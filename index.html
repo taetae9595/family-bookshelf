@@ -731,6 +731,19 @@
   .btn.primary:disabled { opacity: .65; }
   .btn.danger { background: #FBEDEC; color: var(--danger); border: 1px solid #F3D9D6; }
   .btn.danger.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
+  .to-wish {
+    display: block;
+    width: 100%;
+    height: 46px;
+    margin-top: 10px;
+    border-radius: 13px;
+    background: #F5F0FC;
+    border: 1px solid #DED2F0;
+    color: #5A4780;
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  .to-wish:active { background: #EDE5F9; }
 
   /* ---------- 탭 ---------- */
   .tabs {
@@ -768,6 +781,34 @@
     font-variant-numeric: tabular-nums;
   }
   .tab.is-on .tab-count { color: #7A4A24; background: #FFF6E7; }
+
+  /* ---------- 위시리스트 탭: 배경을 연보라로 바꿔 한눈에 구분 ---------- */
+  body[data-tab="wish"] { background: #ECE5F6; }
+  body[data-tab="wish"] .app {
+    background:
+      radial-gradient(140% 60% at 50% 0%, #FCFAFF 0%, #F2EDFA 44%, #E8E1F3 100%);
+  }
+  body[data-tab="wish"] .appbar {
+    background: linear-gradient(180deg, #FCFAFF 62%, rgba(252, 250, 255, 0));
+  }
+  body[data-tab="wish"] .tab { background: #FDFBFF; border-color: #E4DCF1; }
+  body[data-tab="wish"] .tab.is-on {
+    background: #E9E1F6;
+    border-color: #CFC0E7;
+    color: #5A4780;
+  }
+  body[data-tab="wish"] .tab.is-on .tab-count { color: #5A4780; background: #F8F4FF; }
+  body[data-tab="wish"] .search-box,
+  body[data-tab="wish"] .chip,
+  body[data-tab="wish"] .iconbtn,
+  body[data-tab="wish"] .lib-panel { background: #FDFBFF; border-color: #E4DCF1; }
+  body[data-tab="wish"] .chip.is-on {
+    background: #E9E1F6;
+    border-color: #CFC0E7;
+    color: #5A4780;
+  }
+  body[data-tab="wish"] .search-box input::placeholder { color: #B0A6C4; }
+  body[data-tab="wish"] .search-clear { background: #E7DFF3; color: #6B5C87; }
 
   /* ---------- 도서관 조회 판 ---------- */
   .lib-panel {
@@ -1021,27 +1062,92 @@
   .pill.ok { background: #EAF2E8; color: #4A7047; }
   .pill.no { background: #FBEDEC; color: #A8524C; }
   .pill.wait { background: var(--cream-3); color: var(--ink-2); }
+  /* 도서관 조회 결과의 대출가능·대출중 배지 — 한눈에 보이게 크게 */
+  .lib-book .pill {
+    font-size: 13.5px;
+    font-weight: 800;
+    letter-spacing: -.01em;
+    padding: 5px 11px 6px;
+    border-radius: 10px;
+    border: 1.5px solid transparent;
+    white-space: nowrap;
+  }
+  .lib-book .pill.ok {
+    background: #DFF0DA;
+    color: #2E6B2C;
+    border-color: #B6D9AC;
+  }
+  .lib-book .pill.no {
+    background: #FBE0DD;
+    color: #A02F28;
+    border-color: #EDBDB7;
+  }
+  .lib-book .pill.wait {
+    background: #F1E7D8;
+    color: #6E5C4C;
+    border-color: #E2D2BC;
+  }
   .copy {
+    padding: 4px 0 6px;
+  }
+  .copy + .copy {
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px dashed #EFE3D2;
+  }
+  .copy .call-box {
     display: flex;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--ink-2);
-    line-height: 1.45;
-    padding: 3px 0 1px 1px;
+    align-items: baseline;
+    gap: 9px;
+    padding: 8px 12px 9px;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #FDF6E4 0%, #FBF0D7 100%);
+    border: 2px solid #E2C68F;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .7) inset;
   }
-  .copy .call {
+  .copy .call-label {
+    flex: none;
+    font-size: 10.5px;
     font-weight: 700;
-    color: #6B4220;
-    font-variant-numeric: tabular-nums;
-    word-break: break-all;
-  }
-  .copy .loc { color: var(--ink-3); }
-  .copy .tagx {
+    letter-spacing: .01em;
     color: #8A6A46;
+    padding-top: 3px;
+  }
+  .copy .call-scroll {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .copy .call-scroll::-webkit-scrollbar { display: none; }
+  .copy .call {
+    display: block;
+    font-size: 17.5px;
+    font-weight: 800;
+    letter-spacing: -.01em;
+    line-height: 1.25;
+    color: #5B3A1A;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .copy .call.empty {
+    font-size: 13px;
     font-weight: 700;
+    color: var(--ink-3);
+  }
+  .copy-loc {
+    margin-top: 7px;
+    padding: 0 3px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    line-height: 1.4;
+  }
+  .copy-loc::before {
+    content: "📚";
     font-size: 11px;
     margin-right: 5px;
-    white-space: nowrap;
   }
   .copy-sub { font-size: 11.5px; color: var(--ink-3); padding-left: 1px; }
   .lib-sep {
@@ -1098,6 +1204,37 @@
     backdrop-filter: blur(6px);
   }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.with-act {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: max-content;
+    max-width: 92vw;
+    padding: 9px 10px 9px 16px;
+    text-align: left;
+  }
+  .toast.with-act .toast-msg {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .toast.show.with-act { pointer-events: auto; }
+  .toast-act {
+    flex: none;
+    color: #FFD98A;
+    font-size: 13.5px;
+    font-weight: 800;
+    padding: 5px 2px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  /* 시트가 열려 있을 때는 시트 버튼을 가리지 않게 화면 위쪽에 띄웁니다 */
+  body.sheet-open .toast {
+    top: 14px;
+    bottom: auto;
+    transform: translate(-50%, -12px);
+  }
+  body.sheet-open .toast.show { transform: translate(-50%, 0); }
 </style>
 </head>
 <body class="locked">
@@ -1257,6 +1394,7 @@
         <button class="btn danger" id="dDelete" type="button">삭제</button>
         <button class="btn primary" id="dSave" type="button">책장에 꽂기</button>
       </div>
+      <button class="to-wish" id="dToWish" type="button" hidden>🕊 위시리스트로 되돌리기</button>
     </div>
   </div>
 </div>
@@ -1380,6 +1518,6 @@
     } catch (e) {}
   })();
 </script>
-<script src="app.js?v=12" defer></script>
+<script src="app.js?v=13" defer></script>
 </body>
 </html>

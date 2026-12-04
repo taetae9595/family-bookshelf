@@ -127,10 +127,42 @@
   var toastTimer = null;
   function toast(msg) {
     var t = $('toast');
+    t.classList.remove('with-act');
     t.textContent = msg;
     t.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2600);
+  }
+
+  function hideToast() {
+    var t = $('toast');
+    if (t) t.classList.remove('show', 'with-act');
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+  }
+
+  /* 되돌리기 같은 버튼이 붙은 토스트 — 몇 초 동안만 보입니다 */
+  function toastAction(msg, actionLabel, onAction, ms) {
+    var t = $('toast');
+    t.innerHTML = '';
+    var span = document.createElement('span');
+    span.className = 'toast-msg';
+    span.textContent = msg;
+    t.appendChild(span);
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-act';
+    btn.textContent = actionLabel;
+    btn.addEventListener('click', function () {
+      hideToast();
+      try { onAction(); } catch (e) {}
+    });
+    t.appendChild(btn);
+    t.classList.add('show', 'with-act');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      t.classList.remove('show', 'with-act');
+      toastTimer = null;
+    }, ms || 6000);
   }
 
   /* ============================================================
@@ -446,9 +478,18 @@
   function render() {
     var shelves = $('shelves');
     shelves.innerHTML = '';
+    syncTabTheme();
     updateChrome();
     if (state.tab === 'wish') renderWishInto(shelves);
     else renderShelfInto(shelves);
+  }
+
+  /* 내 책장과 위시리스트를 배경색으로도 구분합니다 (크림 ↔ 연보라) */
+  function syncTabTheme() {
+    var wish = state.tab === 'wish';
+    if (document.body) document.body.dataset.tab = wish ? 'wish' : 'shelf';
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', wish ? '#F2EDFA' : '#FBF6EE');
   }
 
   function updateChrome() {
@@ -777,8 +818,40 @@
     closeSheet('wish');
     switchTab('shelf');
     render();
-    toast('책장으로 옮겼어요. 별점과 감상을 남겨 보세요');
+    // 잘못 눌렀을 때를 위해 잠시 되돌리기 버튼을 보여 줍니다
+    toastAction('내 책장으로 옮겼어요', '되돌리기', function () {
+      undoMarkRead(book, item);
+    }, 6000);
     openBook('edit', book);
+  }
+
+  /* '읽음' 되돌리기: 책장에서 빼고 위시리스트로 원래대로 돌려 놓습니다 */
+  function undoMarkRead(book, item) {
+    closeSheet('book');
+    removeLocal(book.id);
+    render();
+
+    if (state.wish.some(function (w) { return normKey(w.title) === normKey(item.title); })) {
+      // 이미 같은 책이 위시리스트에 있으면 중복해서 넣지 않습니다
+    } else {
+      state.wish.unshift(item);
+      cacheWish();
+      pushWishItem(item);
+    }
+
+    if (isRemote()) {
+      rpc('family_delete_book', { p_passcode: storedPass(), p_id: book.id, p_family_id: CONFIG.FAMILY_ID })
+        .then(function () { setStatus('online'); })
+        .catch(function (err) {
+          if (isAuthError(err)) { lock('가족 비밀번호가 바뀐 것 같아요. 다시 입력해 주세요.'); return; }
+          queueOp({ kind: 'delete', id: book.id });
+          setStatus('offline');
+        });
+    }
+
+    switchTab('wish');
+    render();
+    toast('위시리스트로 되돌렸어요');
   }
 
   function openWishSheet(id) {
@@ -1054,16 +1127,11 @@
       var card = el('div', 'lib-book');
       var head = el('div', 'lib-book-head');
       head.appendChild(el('div', 'lib-book-title', it.title));
-      head.appendChild(el('span', 'pill ok', '대출가능 ' + av.length));
+      head.appendChild(el('span', 'pill ok', av.length > 1 ? '대출가능 ' + av.length : '대출가능'));
       card.appendChild(head);
 
       av.slice(0, 4).forEach(function (c) {
-        var line = el('div', 'copy');
-        var label = copyLabel(c, it);
-        if (label) line.appendChild(el('span', 'tagx', label));
-        line.appendChild(el('span', 'call', c.call_no || '청구기호 없음'));
-        line.appendChild(el('span', 'loc', c.location ? '· ' + c.location : ''));
-        card.appendChild(line);
+        card.appendChild(copyRow(c));
       });
       if (av.length > 4) {
         card.appendChild(el('div', 'copy-sub', '같은 책이 ' + (av.length - 4) + '권 더 있어요'));
@@ -1090,17 +1158,10 @@
         var card = el('div', 'lib-book muted');
         var head = el('div', 'lib-book-head');
         head.appendChild(el('div', 'lib-book-title', o.it.title));
-        head.appendChild(o.copies.length
-          ? el('span', 'pill no', '대출중')
-          : el('span', 'pill no', '이 도서관에 없음'));
+        head.appendChild(el('span', 'pill no', o.copies.length
+          ? shortLibStatus(o.copies[0].status)
+          : '이 도서관에 없음'));
         card.appendChild(head);
-        if (o.copies.length) {
-          var c0 = o.copies[0];
-          card.appendChild(el('div', 'copy-sub',
-            (c0.status || '대출중') + (c0.location ? ' · ' + c0.location : '')));
-        } else {
-          card.appendChild(el('div', 'copy-sub', '다른 도서관을 찾아보시면 좋아요'));
-        }
         body.appendChild(card);
       });
     }
@@ -1114,15 +1175,40 @@
     body.appendChild(libSiteLink(st));
   }
 
-  /* 큰글자도서·번역본처럼 같은 책의 다른 판이면 짧은 이름표를 붙입니다 */
-  function copyLabel(c, it) {
-    var t = String(c.title || '');
-    if (!t || titleScore(t, it.title) === 0) return '';
-    var m = t.match(/\[[^\]]{1,20}\]/);
-    if (m) return m[0];
-    var main = t.split(':')[0].trim();
-    if (normKey(main) === normKey(it.title)) return '';
-    return main.length > 20 ? main.slice(0, 20) + '…' : main;
+  /* 소장본 한 건: 청구기호 박스 + 자료실 위치 (나머지 원문 정보는 보여 주지 않습니다) */
+  function copyRow(c) {
+    var line = el('div', 'copy');
+
+    var box = el('div', 'call-box');
+    box.appendChild(el('span', 'call-label', '청구기호'));
+    var scroll = el('span', 'call-scroll');
+    var call = String(c.call_no || '').trim();
+    scroll.appendChild(el('span', 'call' + (call ? '' : ' empty'), call || '청구기호 없음'));
+    box.appendChild(scroll);
+    line.appendChild(box);
+
+    var loc = cleanLibLoc(c.location);
+    if (loc) line.appendChild(el('div', 'copy-loc', loc));
+    return line;
+  }
+
+  /* 도서관 응답의 소장 위치 문자열에는 청구기호·등록번호 같은 다른 항목이 붙어 오기도 합니다.
+     서가에서 찾는 데 필요한 자료실 이름만 남깁니다. */
+  function cleanLibLoc(loc) {
+    var s = String(loc || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    s = s.replace(/\s*(청구기호|등록번호|대출가능여부|이용대상|매체구분|소장위치|별치기호)\s*[:：].*$/, '');
+    s = s.replace(/[·|]\s*$/, '');
+    return s.replace(/^[\s·:;,\-]+/, '').replace(/[\s·:;,]+$/, '').trim();
+  }
+
+  /* 대출중·예약중 같은 짧은 상태 이름표 */
+  function shortLibStatus(status) {
+    var s = String(status || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '대출중';
+    if (/대출\s*불가|대출중|관외/.test(s)) return '대출중';
+    if (/예약/.test(s)) return '예약중';
+    return s.length > 8 ? s.slice(0, 8) : s;
   }
 
   function titleScore(copyTitle, want) {
@@ -1234,6 +1320,8 @@
     l = l.replace(/^[\[\(【<|·•\-–—:;,.]+/, '').replace(/[\]\)】>|]+$/, '').trim();
     // 앞뒤에 붙은 깨진 기호·따옴표 정리
     l = l.replace(/^[^0-9A-Za-z가-힣]+/, '').replace(/[^0-9A-Za-z가-힣!?]+$/, '').trim();
+    // 기호를 다 걷어 낸 뒤 남은 앞 번호('©8 망한…' → '망한…')
+    l = l.replace(/^\d{1,2}\s*[.):]?\s+/, '');
     // 끝에 붙은 돋보기 아이콘 오인식(' Q'·' 요' 등) 정리
     l = l.replace(/\s+[Qq]$/, '').trim();
     l = l.replace(/([가-힣])\s*[Qq]$/, '$1').trim();
@@ -1245,8 +1333,23 @@
   var OCR_AUTHOR_RE = /\((지은이|옮긴이|저자|글|그림|역|엮은이|감수|지음|옮김|편저|공저)\)|지은이|옮긴이/;
   /* 책 정보(저자·출판·가격) 메타 줄 */
   var OCR_META_RE = /(지음|옮김|엮은이|감수|ISBN|정가|판매가|출간|출판사|페이지|절판|품절|쪽\s*\|)/;
-  /* 서점·쇼핑몰 화면 문구 */
-  var OCR_UI_RE = /(장바구니|구매하기|바로구매|찜하기|선물하기|무료배송|소득공제|국내도서|위시리스트|내\s*책장|읽고\s*싶은|목차|차례|적립|쿠폰|리뷰|한줄평|판매\s*순위|베스트|신간|이벤트|회원가입|로그인|카테고리|전체보기|더보기|미리보기|eBook|오디오북|중고\s*매장|반품|교환|배송|주문|결제|마일리지|포인트|검색)/i;
+  /* 서점·쇼핑몰 화면 문구, 그리고 캡처에 함께 찍힌 이 앱의 안내 문구 */
+  var OCR_UI_RE = /(장바구니|구매하기|바로구매|찜하기|선물하기|무료배송|소득공제|국내도서|위시리스트|내\s*책장|읽고\s*싶은|목차|차례|적립|쿠폰|리뷰|한줄평|판매\s*순위|베스트|신간|이벤트|회원가입|로그아웃|로그인\s*(하기|버튼)|카테고리|전체보기|더보기|미리보기|eBook|오디오북|중고\s*매장|반품|교환|배송|주문|결제|마일리지|포인트|검색|담기|닫기|앞표지|표지\s*고르기|골랐|찾을\s*수\s*있어|다르면|직접\s*입력|우리\s*가족\s*책장)/i;
+  /* 표지에 인쇄된 홍보 문구(블럽)에 자주 나오는 낱말 — 제목 후보에서 뒤로 밀어 둡니다 */
+  var OCR_PROMO_RE = /(신작|화제작|베스트셀러|스릴러|밀리언|추천|완벽한|완결|새로운|새로\s*쓴|이야기|시작된다|시작되다|에디션|개정판|리커버|특별판|한정판|양장|소설|판타지|출간|작가|리뷰|1위|예약\s*판매|단독|선공개)/;
+
+  /* 홍보 문구로 보이는 정도 (0이면 제목다운 줄) */
+  function ocrPromoHits(text) {
+    var s = String(text || '');
+    var n = 0;
+    var m = s.match(new RegExp(OCR_PROMO_RE.source, 'g'));
+    if (m) n += m.length;
+    if (/[,、]/.test(s)) n += 1;
+    if (/[!?]/.test(s)) n += 1;
+    if (/…|\.{3}/.test(s)) n += 1;
+    if (s.split(/\s+/).length > 4) n += 1;
+    return n;
+  }
 
   /* 제목으로 쓸 만한 줄인지 (저자·출판 메타, 서점 UI, 깨진 조각 걸러내기) */
   function passesTitleLine(l) {
@@ -1279,9 +1382,10 @@
   }
 
   /* Tesseract 결과에서 줄 단위(text·confidence·bbox)만 꺼냅니다. 줄 정보가 없으면 전체 텍스트로 폴백 */
-  function ocrLineList(res) {
+  function ocrLineList(res, pass) {
     var data = (res && res.data) || {};
     var out = [];
+    var tag = pass || 'main';
     var lines = data.lines;
     if (lines && lines.length) {
       for (var i = 0; i < lines.length; i++) {
@@ -1290,13 +1394,14 @@
         out.push({
           text: String(ln.text),
           conf: typeof ln.confidence === 'number' ? ln.confidence : -1,
-          bbox: ln.bbox || null
+          bbox: ln.bbox || null,
+          pass: tag
         });
       }
       if (out.length) return out;
     }
     var raw = String(data.text || '').split(/\r?\n/);
-    for (var j = 0; j < raw.length; j++) out.push({ text: raw[j], conf: -1, bbox: null });
+    for (var j = 0; j < raw.length; j++) out.push({ text: raw[j], conf: -1, bbox: null, pass: tag });
     return out;
   }
 
@@ -1377,6 +1482,14 @@
       var text = cleanOcrLine(L.text);
       if (!passesTitleLine(text)) continue;
 
+      // 2차 패스(흰 글씨 제목)는 제목다운 짧은 줄만 받습니다. 홍보 문구·깨진 줄이 섞이지 않게.
+      var topPass = L.pass === 'top';
+      if (topPass) {
+        if (typeof L.conf !== 'number' || L.conf < 60) continue;
+        if (ocrPromoHits(text) > 0) continue;
+        if (text.replace(/\s+/g, '').length > 16) continue;
+      }
+
       var prevRaw = i > 0 ? (lines[i - 1].text || '') : '';
       var prev2Raw = i > 1 ? (lines[i - 2].text || '') : '';
       var nextRaw = i + 1 < lines.length ? (lines[i + 1].text || '') : '';
@@ -1392,6 +1505,8 @@
       if (OCR_AUTHOR_RE.test(nextFlat) && nextLineIsAdjacent(L, lines[i + 1], height)) bonus += 120;
       else if (OCR_AUTHOR_RE.test(next2Flat) && nextLineIsAdjacent(L, lines[i + 2], height)) bonus += 90;
       else if (isPublisherDateLine(nextFlat) && nextLineIsAdjacent(L, lines[i + 1], height)) bonus += 90;
+      // 상단 흰 글씨 패스에서 깨끗하게 읽힌 줄 — 표지 제목일 가능성이 높습니다
+      if (topPass) bonus += 34;
 
       cands.push({
         idx: i,
@@ -1400,6 +1515,7 @@
         y: y0,
         h: lineHeightOf(L),
         bonus: bonus,
+        top: topPass,
         kor: (text.match(/[가-힣]/g) || []).length,
         toks: text.split(/\s+/)
       });
@@ -1412,8 +1528,15 @@
     for (var s = 0; s < cands.length; s++) {
       var it = cands[s];
       var score = 10 + Math.min(it.kor, 10) * 1.2 + it.bonus;
-      if (it.toks.length > 4) score -= (it.toks.length - 4) * 3;
-      if (/[.!?]$/.test(it.text) && it.toks.length >= 4) score -= 8;   // 표지 홍보 문장
+      var promo = ocrPromoHits(it.text);
+
+      // 표지 홍보 카피(블럽)는 지우지 않고 뒤로만 밀어 둡니다
+      if (it.toks.length > 3) score -= (it.toks.length - 3) * 6;
+      score -= Math.min(30, promo * 9);
+
+      // 짧고 깔끔한 명사형 제목은 앞으로
+      if (!promo && it.toks.length <= 3 && it.text.replace(/\s+/g, '').length <= 14) score += 16;
+
       if (medH > 0 && it.h >= medH * 1.35) score += 10;
       if (typeof it.conf === 'number' && it.conf >= 0 && it.conf < 60) score -= 6;
       // 제목 바로 위의 짧은 배지 줄은 제목 후보에서 뒤로 밀어 둡니다
@@ -1475,6 +1598,130 @@
         resolve({ canvas: file, width: 0, height: 0 });
       };
       img.src = objUrl;
+    });
+  }
+
+  /* ------------------------------------------------------------
+     흰 글씨 제목용 2차 패스
+     밝은/색깔 배경 위에 흰 글씨로 쓴 표지 제목은 전체 이미지 OCR에서 잘 놓칩니다.
+     상단 영역만 잘라 확대하고, 밝은 픽셀(흰 글씨)만 진하게 남긴 캔버스로 한 번 더 읽습니다.
+     ------------------------------------------------------------ */
+  var OCR_TOP_CROPS = [
+    { name: 'top',    x0: 0.08, x1: 0.92, y0: 0.06, y1: 0.34, px: 1500, mask: 182 },
+    { name: 'center', x0: 0.22, x1: 0.78, y0: 0.14, y1: 0.46, px: 1600, mask: 170 }
+  ];
+
+  /* 잘라 낸 영역을 확대하고 밝은 글씨만 남긴 캔버스를 만듭니다 (읽을 수 없으면 null) */
+  function ocrTopCropCanvas(src, spec) {
+    if (!src || !src.canvas || !src.width || !src.height) return null;
+    if (!src.canvas.getContext) return null;
+    var sx = Math.round(src.width * spec.x0);
+    var sy = Math.round(src.height * spec.y0);
+    var sw = Math.max(1, Math.round(src.width * (spec.x1 - spec.x0)));
+    var sh = Math.max(1, Math.round(src.height * (spec.y1 - spec.y0)));
+    var k = spec.px / sw;
+    if (k > 3) k = 3;
+    if (k < 0.6) k = 0.6;
+    var cw = Math.round(sw * k);
+    var ch = Math.round(sh * k);
+    var c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    var ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cw, ch);
+    if ('filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.2)';
+    ctx.drawImage(src.canvas, sx, sy, sw, sh, 0, 0, cw, ch);
+    if ('filter' in ctx) ctx.filter = 'none';
+    try {
+      var d = ctx.getImageData(0, 0, cw, ch);
+      var p = d.data;
+      var th = spec.mask;
+      var span = Math.max(1, 255 - th);
+      for (var i = 0; i < p.length; i += 4) {
+        var lum = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+        var t = (lum - th) / span;
+        if (t < 0) t = 0; else if (t > 1) t = 1;
+        var v = Math.round(255 - t * 255);
+        p[i] = p[i + 1] = p[i + 2] = v;
+        p[i + 3] = 255;
+      }
+      ctx.putImageData(d, 0, 0);
+    } catch (e) {
+      return null;   // 캔버스 픽셀을 읽을 수 없으면 2차 패스는 건너뜁니다
+    }
+    return { canvas: c, sx: sx, sy: sy, scale: k };
+  }
+
+  /* 2차 패스 줄의 좌표를 원본 캔버스 기준으로 되돌립니다 */
+  function ocrFrameLines(lines, frame, pass) {
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      var b = l.bbox;
+      out.push({
+        text: l.text,
+        conf: l.conf,
+        pass: pass,
+        bbox: (b && typeof b.x0 === 'number') ? {
+          x0: frame.sx + b.x0 / frame.scale,
+          y0: frame.sy + b.y0 / frame.scale,
+          x1: frame.sx + b.x1 / frame.scale,
+          y1: frame.sy + b.y1 / frame.scale
+        } : null
+      });
+    }
+    return out;
+  }
+
+  /* 첫 번째 읽기 결과가 이미 깔끔한 제목이면 2차 패스는 건너뜁니다 (사진이 여러 장일 때 느려지지 않게) */
+  function needsTopPass(ranked) {
+    if (!ranked || !ranked.length) return true;
+    var best = ranked[0];
+    if (best.bonus >= 90) return false;                             // 서점 상세 화면의 제목 자리
+    if (best.toks.length > 3) return true;
+    if (ocrPromoHits(best.text) > 0) return true;
+    return !(typeof best.conf === 'number' && best.conf >= 70);     // 짧고 홍보문구 없고 믿을 만하면 그대로
+  }
+
+  /* 사진 한 장 → 제목 후보 줄. 전체 이미지를 읽고, 상단 흰 글씨 영역을 한 번 더 읽어 합칩니다.
+     setStage(0..n) 로 진행률 단계를 알려 줍니다. */
+  function readCaptureImage(worker, file, setStage) {
+    return preprocessOcrImage(file).then(function (src) {
+      if (!src || !src.canvas || !src.width || !src.height) {
+        return worker.recognize(src.canvas || file).then(function (res) {
+          return rankOcrLines(ocrLineList(res), 0, 0, false);
+        });
+      }
+      if (setStage) setStage(0);
+      return worker.recognize(src.canvas).then(function (res) {
+        var all = ocrLineList(res, 'main');
+        var first = rankOcrLines(all, src.width, src.height, false);
+        if (!first.length) first = rankOcrLines(all, src.width, src.height, true);
+        if (!needsTopPass(first)) return first;
+        var frames = [];
+        for (var i = 0; i < OCR_TOP_CROPS.length; i++) {
+          var f = ocrTopCropCanvas(src, OCR_TOP_CROPS[i]);
+          if (f) frames.push(f);
+        }
+        var chain = Promise.resolve();
+        for (var j = 0; j < frames.length; j++) {
+          (function (frame, step) {
+            chain = chain.then(function () {
+              if (setStage) setStage(step);
+              return worker.recognize(frame.canvas).then(function (r2) {
+                all = all.concat(ocrFrameLines(ocrLineList(r2, 'top'), frame, 'top'));
+              }).catch(function () {});
+            });
+          })(frames[j], j + 1);
+        }
+        return chain.then(function () {
+          var ranked = rankOcrLines(all, src.width, src.height, false);
+          if (!ranked.length) ranked = rankOcrLines(all, src.width, src.height, true);
+          return ranked;
+        });
+      });
     });
   }
 
@@ -1603,6 +1850,7 @@
       : '글자를 읽는 중… 처음 한 번은 준비에 조금 걸려요.');
 
     var activeIndex = 0;
+    var capLabel = '';
     function capProgress(pct) {
       pct = Math.max(0, Math.min(100, pct || 0));
       var total = list.length;
@@ -1612,12 +1860,16 @@
       if (total > 1) {
         capStatus('글자 읽는 중… (' + (activeIndex + 1) + '/' + total + '장 · ' + Math.round(pct) + '%)');
       } else if (pct > 0) {
-        capStatus('글자를 읽는 중… ' + Math.round(pct) + '%');
+        capStatus((capLabel || '글자를 읽는 중…') + ' ' + Math.round(pct) + '%');
       }
     }
 
     var texts = [];
     var failed = 0;
+
+    // 단계별 진행률: 전체 이미지 55%, 상단 흰 글씨 패스 25%·20%
+    var OCR_STAGES = [[0, 0.55], [0.55, 0.25], [0.8, 0.2]];
+    var ocrStage = 0;
 
     loadTesseract().then(function (T) {
       return T.createWorker('kor', 1, {
@@ -1626,8 +1878,12 @@
         langPath: OCR_PATHS.langPath,
         logger: function (m) {
           if (!m) return;
-          if (m.status === 'recognizing text') capProgress((m.progress || 0) * 100);
-          else if (m.progress) capProgress(Math.min(30, m.progress * 30));
+          if (m.status === 'recognizing text') {
+            var st = OCR_STAGES[ocrStage] || OCR_STAGES[0];
+            capProgress((st[0] + (m.progress || 0) * st[1]) * 100);
+          } else if (m.progress) {
+            capProgress(Math.min(30, m.progress * 30));
+          }
         }
       });
     }).then(function (worker) {
@@ -1636,14 +1892,12 @@
         chain = chain.then(function () {
           if (!alive()) return;
           activeIndex = idx;
+          ocrStage = 0;
+          capLabel = '';
           capProgress(0);
-          return preprocessOcrImage(file).then(function (src) {
-            return worker.recognize(src.canvas).then(function (res) {
-              var raw = ocrLineList(res);
-              var ranked = rankOcrLines(raw, src.width, src.height, false);
-              if (!ranked.length) ranked = rankOcrLines(raw, src.width, src.height, true);
-              return ranked;
-            });
+          return readCaptureImage(worker, file, function (stage) {
+            ocrStage = stage;
+            capLabel = stage > 0 ? '제목 글씨를 한 번 더 보는 중…' : '';
           }).then(function (ranked) {
             texts[idx] = ranked || [];
             capProgress(100);
@@ -1979,6 +2233,8 @@
     del.classList.remove('armed');
     del.textContent = '삭제';
 
+    $('dToWish').hidden = mode !== 'edit';
+
     $('dSave').textContent = mode === 'edit' ? '저장' : '책장에 꽂기';
 
     updateReviewCount();
@@ -2068,6 +2324,54 @@
         queueOp({ kind: 'delete', id: id });
         setStatus('offline');
         toast('인터넷이 없어 이 기기에서만 뺐어요. 연결되면 서버에도 반영할게요');
+      });
+  }
+
+  /* 책장에 꽂힌 책을 위시리스트로 되돌립니다 (잘못 '읽음'한 책 살리기) */
+  function moveBookToWishlist() {
+    var id = state.editId;
+    if (!id) return;
+    var book = null;
+    for (var i = 0; i < state.books.length; i++) {
+      if (state.books[i].id === id) { book = state.books[i]; break; }
+    }
+    if (!book) { toast('책을 찾지 못했어요'); return; }
+
+    var title = $('dTitle').value.trim() || book.title;
+    var author = $('dAuthor').value.trim() || book.author || '';
+    var dup = null;
+    for (var j = 0; j < state.wish.length; j++) {
+      if (normKey(state.wish[j].title) === normKey(title)) { dup = state.wish[j]; break; }
+    }
+
+    removeLocal(id);
+    if (!dup) {
+      var item = {
+        id: uuid(),
+        title: title,
+        author: author,
+        cover: book.cover || '',
+        memo: '',
+        source: 'shelf-undo',
+        created_at: new Date().toISOString()
+      };
+      state.wish.unshift(item);
+      cacheWish();
+      pushWishItem(item);
+    }
+
+    closeSheet('book');
+    switchTab('wish');
+    render();
+    toast(dup ? '위시리스트에 이미 있어 책장에서만 뺐어요' : '위시리스트로 되돌렸어요');
+
+    if (!isRemote()) return;
+    rpc('family_delete_book', { p_passcode: storedPass(), p_id: id, p_family_id: CONFIG.FAMILY_ID })
+      .then(function () { setStatus('online'); })
+      .catch(function (err) {
+        if (isAuthError(err)) { lock('가족 비밀번호가 바뀐 것 같아요. 다시 입력해 주세요.'); return; }
+        queueOp({ kind: 'delete', id: id });
+        setStatus('offline');
       });
   }
 
@@ -2703,6 +3007,7 @@
     $('dReview').addEventListener('input', updateReviewCount);
     $('dSave').addEventListener('click', saveBook);
     $('dDelete').addEventListener('click', deleteBook);
+    $('dToWish').addEventListener('click', moveBookToWishlist);
     $('dRateClear').addEventListener('click', function () { state.rating = null; paintStars(); });
 
     $('dCoverToggle').addEventListener('click', function () {
