@@ -996,6 +996,12 @@
     return box;
   }
 
+  /* 서버 함수(family_library_check_start)는 한 번에 15권까지만 받습니다.
+     그래서 고른 책 전체를 15권씩 묶어 차례로 물어보고, 돌아온 요청 번호를
+     모았다가 결과를 한꺼번에 받아옵니다. (책이 몇 권이든 한 번에 조회) */
+  var LIB_CHUNK = 15;      // check_start 가 받는 최대 권수
+  var LIB_POLL_BATCH = 15; // check_result 한 번에 물어볼 요청 수
+
   function startLibraryLookup(libKey) {
     if (state.tab !== 'wish') switchTab('wish');
     var items = wishLookupItems();
@@ -1003,44 +1009,74 @@
       toast('먼저 위시리스트에 책을 담아 주세요');
       return;
     }
-    var cut = false;
-    if (items.length > 15) { items = items.slice(0, 15); cut = true; }
 
     state.libSeq += 1;
     state.lib = {
       lib: libKey,
       name: (LIB[libKey] || {}).name || '도서관',
-      items: items,
+      items: items,          // 선택한 책 전부
       copies: {},
       failed: {},
       pending: [],
       phase: 'start',
-      cut: cut,
+      chunkTotal: 0,
+      chunkDone: 0,
       seq: state.libSeq
     };
     openSheet('lib');
     renderLibSheet();
 
-    rpc('family_library_check_start', {
-      p_passcode: storedPass(),
-      p_queries: items.map(function (i) { return { key: i.key, title: i.title }; }),
-      p_library: libKey,
-      p_family_id: CONFIG.FAMILY_ID
-    }).then(function (res) {
-      if (!state.lib || state.lib.seq !== state.libSeq) return;
-      var cached = (res && res.cached) || [];
-      cached.forEach(applyLibResult);
-      state.lib.pending = (res && res.requests) || [];
-      state.lib.phase = state.lib.pending.length ? 'poll' : 'done';
-      renderLibSheet();
-      if (state.lib.pending.length) pollLibrary(0);
-    }).catch(function (err) {
-      if (!state.lib) return;
-      if (isAuthError(err)) { lock('가족 비밀번호가 바뀐 것 같아요. 다시 입력해 주세요.'); return; }
-      state.lib.phase = isMissingFunction(err) ? 'setup' : 'error';
-      state.lib.error = (err && err.message) ? String(err.message).slice(0, 120) : '';
-      renderLibSheet();
-    });
+    var seq = state.lib.seq;
+    var chunks = [];
+    for (var i = 0; i < items.length; i += LIB_CHUNK) chunks.push(items.slice(i, i + LIB_CHUNK));
+    state.lib.chunkTotal = chunks.length;
+
+    var at = 0;
+    function nextChunk() {
+      if (!state.lib || state.lib.seq !== seq) return;
+      if (at >= chunks.length) {
+        state.lib.phase = state.lib.pending.length ? 'poll' : 'done';
+        renderLibSheet();
+        if (state.lib.pending.length) pollLibrary(0);
+        return;
+      }
+      var chunk = chunks[at];
+      at += 1;
+
+      rpc('family_library_check_start', {
+        p_passcode: storedPass(),
+        p_queries: chunk.map(function (it) { return { key: it.key, title: it.title }; }),
+        p_library: libKey,
+        p_family_id: CONFIG.FAMILY_ID
+      }).then(function (res) {
+        if (!state.lib || state.lib.seq !== seq) return;
+        ((res && res.cached) || []).forEach(applyLibResult);
+        ((res && res.requests) || []).forEach(function (r) {
+          if (r && r.id !== undefined && r.id !== null) state.lib.pending.push(r);
+        });
+        state.lib.chunkDone = at;
+        renderLibSheet();
+        nextChunk();
+      }).catch(function (err) {
+        if (!state.lib || state.lib.seq !== seq) return;
+        if (isAuthError(err)) { lock('가족 비밀번호가 바뀐 것 같아요. 다시 입력해 주세요.'); return; }
+        if (isMissingFunction(err)) {
+          state.lib.phase = 'setup';
+          state.lib.error = (err && err.message) ? String(err.message).slice(0, 120) : '';
+          renderLibSheet();
+          return;
+        }
+        // 한 묶음이 실패해도 나머지 묶음은 계속 물어봅니다
+        var msg = (err && err.message) ? String(err.message).slice(0, 120) : 'error';
+        chunk.forEach(function (it) {
+          if (!state.lib.copies[it.key]) state.lib.failed[it.key] = msg;
+        });
+        state.lib.chunkDone = at;
+        renderLibSheet();
+        nextChunk();
+      });
+    }
+    nextChunk();
   }
 
   function applyLibResult(r) {
@@ -1052,7 +1088,9 @@
 
   function pollLibrary(tries) {
     if (!state.lib || state.lib.phase !== 'poll') return;
-    if (tries > 30) {
+    // 묶음이 여러 개면 기다릴 요청도 많아집니다(요청 하나당 최대 60초까지 기다림)
+    var limit = Math.max(30, (state.lib.chunkTotal || 1) * 25);
+    if (tries > limit) {
       state.lib.phase = 'done';
       state.lib.timedOut = true;
       renderLibSheet();
@@ -1063,14 +1101,18 @@
       if (!state.lib || state.lib.seq !== seq) return;
       if (!state.lib.pending.length) { state.lib.phase = 'done'; renderLibSheet(); return; }
 
+      // 한 번에 너무 많이 물으면 응답이 늦어지므로 나눠서 확인합니다
+      var batch = state.lib.pending.slice(0, LIB_POLL_BATCH);
+      var rest = state.lib.pending.slice(LIB_POLL_BATCH);
+
       rpc('family_library_check_result', {
         p_passcode: storedPass(),
-        p_ids: state.lib.pending,
+        p_ids: batch,
         p_family_id: CONFIG.FAMILY_ID
       }).then(function (res) {
         if (!state.lib || state.lib.seq !== seq) return;
         ((res && res.results) || []).forEach(applyLibResult);
-        state.lib.pending = (res && res.pending) || [];
+        state.lib.pending = ((res && res.pending) || []).concat(rest);
         if (!state.lib.pending.length) state.lib.phase = 'done';
         renderLibSheet();
         if (state.lib.pending.length) pollLibrary(tries + 1);
@@ -1157,9 +1199,10 @@
         var whead = el('div', 'lib-book-head');
         whead.appendChild(libCoverNode(it));
         whead.appendChild(el('div', 'lib-book-title', it.title));
-        whead.appendChild(el('span', 'pill wait', copies ? '확인 실패' : '확인 중'));
+        var gaveUp = !!(copies || st.failed[it.key]);
+        whead.appendChild(el('span', 'pill wait', gaveUp ? '확인 실패' : '확인 중'));
         wcard.appendChild(whead);
-        if (copies) wcard.appendChild(el('div', 'copy-sub', '도서관 응답을 받지 못했어요. 잠시 뒤 다시 찾아봐 주세요.'));
+        if (gaveUp) wcard.appendChild(el('div', 'copy-sub', '도서관 응답을 받지 못했어요. 잠시 뒤 다시 찾아봐 주세요.'));
         list.appendChild(wcard);
         return;
       }
@@ -1216,9 +1259,6 @@
     var note = el('p', 'lib-note',
       '청구기호는 서가에서 책을 찾는 번호예요. 대출 여부는 조회한 순간의 상태라서, 방문 전에 한 번 더 확인하시면 좋아요.');
     body.appendChild(note);
-    if (st.cut) {
-      body.appendChild(el('p', 'lib-note', '한 번에 15권까지 찾을 수 있어요. 나머지 책은 골라서 다시 찾아 주세요.'));
-    }
     body.appendChild(libSiteLink(st));
   }
 
