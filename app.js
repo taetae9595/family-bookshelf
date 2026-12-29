@@ -39,6 +39,86 @@
     }
   };
 
+  /* 위시리스트 책의 쪽수 — 알라딘 상품 페이지(기본정보)에서 확인한 값 (2026-12-29).
+     표지 주소(image.aladin.co.kr/.../cover500/<토큰>_1.jpg)의 토큰을 열쇠로 씁니다.
+     표지가 바뀌거나 목록에 없는 책은 쪽수를 표시하지 않습니다. */
+  var WISH_PAGES = {
+    '1195048718': 226,
+    'k192638604': 512,
+    'k332434941': 268,
+    'k322532928': 316,
+    '8958282428': 208,
+    'k722036861': 280,
+    '8972828351': 176,
+    '897275708x': 272,
+    's172933259': 292,
+    '8982814477': 278,
+    'k832035324': 244,
+    's122531356': 452,
+    's892635620': 336,
+    's382636510': 474,
+    'k042434338': 201,
+    'k722733028': 396,
+    's812035947': 444,
+    '8950995875': 324,
+    '898802740x': 343,
+    's132532088': 320,
+    'k852536383': 412,
+    'k992839464': 488,
+    '892558865x': 552,
+    '8986022524': 420,
+    's102936816': 464,
+    'k482832219': 648,
+    'k992636841': 388,
+    '8958076380': 304,
+    '8983943254': 352,
+    '8937886960': 216,
+    '8949139995': 428,
+    '8965961955': 284,
+    'k562136472': 350,
+    's802132978': 500,
+    '8901140608': 272,
+    'k882130824': 176,
+    '8984012556': 440,
+    '8972917117': 592,
+    '8964620879': 392,
+    '8949123592': 224,
+    'k092030722': 448,
+    'k552531890': 612,
+    'k732137187': 352,
+    '8936439022': 280,
+    'k882632470': 376,
+    'k172936972': 288,
+    '8932924783': 280,
+    'k882835835': 240,
+    '8972758302': 700,
+    '8932923043': 512,
+    'k692135851': 692,
+    'k692534716': 568,
+    's772939656': 452,
+    '8931025505': 320,
+    's062934786': 252,
+    '8937465000': 252,
+    'k832031594': 296,
+    '8901285894': 528,
+    'k092835920': 300,
+    'k012930648': 236,
+    'k862935024': 440,
+    'k842130135': 240,
+    'k182839301': 416,
+    '8936812629': 264,
+    '8931024029': 372,
+    '8954648304': 320,
+    '893292306x': 736,
+    '8932923051': 576,
+    's612137162': 248,
+    'k242032998': 300,
+    '8984375152': 352,
+    '8984374970': 340,
+    'k262038712': 232,
+    '8954450415': 216
+  };
+
   var SHEET_IDS = {
     add: 'addSheet',
     book: 'bookSheet',
@@ -875,6 +955,26 @@
     toast('위시리스트로 되돌렸어요');
   }
 
+  /* 표지 주소(알라딘 …/cover500/<토큰>_1.jpg)에서 쪽수 열쇠를 뽑습니다 */
+  function coverToken(cover) {
+    var m = String(cover || '').match(/\/cover\d+\/([^\/?#]+?)(?:_\d+)?\.(?:jpe?g|gif|png|webp)/i);
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  function wishPages(item) {
+    var key = coverToken(item && item.cover);
+    return (key && WISH_PAGES[key]) ? WISH_PAGES[key] : 0;
+  }
+
+  function paintWishMemo(item) {
+    var memo = String((item && item.memo) || '').trim();
+    $('wMemoForm').hidden = true;
+    $('wMemo').hidden = false;
+    $('wMemoEdit').hidden = false;
+    $('wMemo').textContent = memo;
+    $('wMemoBox').hidden = !memo;
+  }
+
   function openWishSheet(id) {
     var item = findWish(id);
     if (!item) return;
@@ -888,8 +988,42 @@
     $('wDate').textContent = item.created_at
       ? '담은 날 ' + String(item.created_at).slice(0, 10)
       : '';
+    var pages = wishPages(item);
+    $('wPages').textContent = pages ? pages + '쪽' : '';
+    $('wPages').hidden = !pages;
+    paintWishMemo(item);
     paintCover($('wCoverBox'), item);
     openSheet('wish');
+  }
+
+  /* 위시리스트 메모 수정 */
+  function startWishMemoEdit() {
+    var item = findWish(state.wishOpenId);
+    if (!item) return;
+    $('wMemoInput').value = item.memo || '';
+    $('wMemo').hidden = true;
+    $('wMemoEdit').hidden = true;
+    $('wMemoForm').hidden = false;
+    try { $('wMemoInput').focus(); } catch (e) {}
+  }
+
+  function cancelWishMemoEdit() {
+    paintWishMemo(findWish(state.wishOpenId));
+  }
+
+  function saveWishMemo() {
+    var item = findWish(state.wishOpenId);
+    if (!item) return;
+    var next = $('wMemoInput').value.trim().slice(0, 500);
+    if (next === (item.memo || '').trim()) {
+      paintWishMemo(item);
+      return;
+    }
+    item.memo = next;
+    cacheWish();
+    paintWishMemo(item);
+    toast(next ? '메모를 저장했어요' : '메모를 지웠어요');
+    pushWishItem(item);
   }
 
   /* ---- 서버 동기화 ---- */
@@ -2278,6 +2412,9 @@
       state.wishOpenId = null;
       $('wDelete').classList.remove('armed');
       $('wDelete').textContent = '빼기';
+      $('wMemoForm').hidden = true;
+      $('wMemo').hidden = false;
+      $('wMemoEdit').hidden = false;
     }
     if (name === 'capture') {
       // 읽는 중이던 사진이 있으면 결과를 버리고, 미리보기 blob 주소를 정리합니다.
@@ -3035,6 +3172,9 @@
       closeSheet('wish');
       toast('위시리스트에서 뺐어요');
     });
+    $('wMemoEdit').addEventListener('click', startWishMemoEdit);
+    $('wMemoCancel').addEventListener('click', cancelWishMemoEdit);
+    $('wMemoSave').addEventListener('click', saveWishMemo);
 
     // 책장 검색
     var searchTimer = null;
